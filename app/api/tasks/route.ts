@@ -26,7 +26,13 @@ export async function GET(req: Request) {
         assignedToUserId,
       },
       orderBy: { createdAt: "desc" },
-      include: { assignedTo: { select: { name: true } } },
+      take: 100,
+      select: {
+        id: true, title: true, description: true, status: true,
+        priority: true, createdAt: true, updatedAt: true,
+        createdBy: true, assignedToUserId: true,
+        assignedTo: { select: { name: true } },
+      },
     });
     return ok(tasks);
   } catch (err) {

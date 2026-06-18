@@ -56,6 +56,7 @@ export async function getDashboardMetrics(organizationId: string) {
       where: { organizationId, status: "pending" },
       orderBy: { createdAt: "desc" },
       take: 5,
+      select: { id: true, title: true, description: true, severity: true, createdAt: true },
     }),
     prisma.task.count({
       where: {
@@ -70,16 +71,18 @@ export async function getDashboardMetrics(organizationId: string) {
       where: { organizationId },
       orderBy: { updatedAt: "desc" },
       take: 5,
-      include: { agent: true, user: true },
+      select: { id: true, title: true, updatedAt: true, agentId: true, agent: { select: { name: true } } },
     }),
     prisma.systemLog.findMany({
       where: { organizationId, level: { in: ["error", "critical"] } },
       orderBy: { createdAt: "desc" },
       take: 5,
+      select: { id: true, message: true, source: true, level: true, createdAt: true },
     }),
     prisma.integration.findMany({
       where: { organizationId },
       orderBy: { name: "asc" },
+      select: { id: true, name: true, status: true },
     }),
     prisma.aiUsageRecord.aggregate({
       where: { organizationId, createdAt: { gte: today } },

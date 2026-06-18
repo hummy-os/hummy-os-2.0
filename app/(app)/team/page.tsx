@@ -14,12 +14,19 @@ export default async function TeamPage() {
   const [members, invites] = await Promise.all([
     prisma.organizationMember.findMany({
       where: { organizationId: ctx.organization.id },
-      include: { user: true },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        createdAt: true,
+        user: { select: { id: true, name: true, email: true, avatarUrl: true, status: true, lastLoginAt: true } },
+      },
       orderBy: { createdAt: "asc" },
     }),
     prisma.invite.findMany({
       where: { organizationId: ctx.organization.id, status: "pending" },
       orderBy: { createdAt: "desc" },
+      select: { id: true, email: true, role: true, createdAt: true },
     }),
   ]);
 
@@ -35,23 +42,18 @@ export default async function TeamPage() {
         canManage={canManage}
         isAdminMaster={ctx.role === "admin_master"}
         currentUserId={ctx.user.id}
-        members={members.map((m) => ({
+        members={JSON.parse(JSON.stringify(members.map((m) => ({
           id: m.id,
           userId: m.userId,
-          role: m.role,
           name: m.user.name,
           email: m.user.email,
+          imageUrl: m.user.avatarUrl,
           status: m.user.status,
-          lastLoginAt: m.user.lastLoginAt
-            ? formatDateTime(m.user.lastLoginAt)
-            : "nunca",
-        }))}
-        invites={invites.map((i) => ({
-          id: i.id,
-          email: i.email,
-          role: i.role,
-          createdAt: formatDateTime(i.createdAt),
-        }))}
+          lastLoginAt: m.user.lastLoginAt,
+          role: m.role,
+          createdAt: m.createdAt,
+        }))))}
+        invites={JSON.parse(JSON.stringify(invites))}
       />
     </div>
   );

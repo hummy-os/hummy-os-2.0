@@ -18,8 +18,16 @@ export default async function LeadsPage() {
   const leads = await prisma.lead.findMany({
     where: { organizationId: ctx.organization.id },
     orderBy: { createdAt: "desc" },
-    include: { assignedTo: { select: { name: true } } },
-    take: 200,
+    take: 100,
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      status: true,
+      createdAt: true,
+      assignedTo: { select: { name: true } },
+    },
   });
 
   const counts = STATUSES.map((s) => ({
@@ -31,49 +39,47 @@ export default async function LeadsPage() {
     <div>
       <PageHeader
         title="Leads"
-        description="Pipeline de leads da Hummy. A IA Vendedora pode sugerir follow-ups."
+        description="Acompanhe leads capturados pelos criativos e campanhas."
       />
-      <div className="mb-4 grid grid-cols-3 gap-3 lg:grid-cols-6">
+      <div className="mb-4 flex flex-wrap gap-2">
         {counts.map((c) => (
-          <Card key={c.status} className="p-3 text-center">
-            <p className="text-lg font-semibold text-slate-50">{c.count}</p>
-            <div className="mt-1 flex justify-center">
-              <StatusBadge value={c.status} />
-            </div>
+          <Card key={c.status} className="flex items-center gap-2 px-4 py-3">
+            <StatusBadge value={c.status as never} />
+            <span className="text-sm font-semibold text-slate-100">{c.count}</span>
           </Card>
         ))}
       </div>
       <Card>
-        <CardContent className="pt-5">
+        <CardContent className="p-0">
           {leads.length === 0 ? (
-            <EmptyState
-              icon={<UserPlus size={20} />}
-              title="Nenhum lead ainda"
-              description="Leads de campanhas e canais aparecerão aqui."
-            />
+            <div className="py-12">
+              <EmptyState
+                icon={<UserPlus size={28} />}
+                title="Nenhum lead capturado ainda"
+                description="Leads aparecerão aqui quando houverem conversões."
+              />
+            </div>
           ) : (
             <Table>
               <THead>
                 <TR>
                   <TH>Nome</TH>
-                  <TH>Origem</TH>
+                  <TH>Email</TH>
+                  <TH>Telefone</TH>
                   <TH>Status</TH>
                   <TH>Responsável</TH>
-                  <TH>Criado</TH>
+                  <TH>Data</TH>
                 </TR>
               </THead>
               <tbody>
                 {leads.map((l) => (
                   <TR key={l.id}>
-                    <TD className="font-medium">{l.name}</TD>
-                    <TD className="text-xs text-slate-400">{l.source ?? "—"}</TD>
-                    <TD>
-                      <StatusBadge value={l.status} />
-                    </TD>
-                    <TD className="text-xs">{l.assignedTo?.name ?? "—"}</TD>
-                    <TD className="text-xs text-slate-500">
-                      {formatDateTime(l.createdAt)}
-                    </TD>
+                    <TD className="font-medium text-slate-100">{l.name}</TD>
+                    <TD>{l.email}</TD>
+                    <TD>{l.phone ?? "—"}</TD>
+                    <TD><StatusBadge value={l.status as never} /></TD>
+                    <TD>{l.assignedTo?.name ?? "—"}</TD>
+                    <TD className="text-xs text-slate-400">{formatDateTime(l.createdAt)}</TD>
                   </TR>
                 ))}
               </tbody>

@@ -17,6 +17,10 @@ export async function GET() {
     const agents = await prisma.agent.findMany({
       where: { organizationId: ctx.organization.id },
       orderBy: { name: "asc" },
+      select: {
+        id: true, name: true, slug: true, description: true, status: true,
+        modelName: true, roleType: true, avatarUrl: true, createdAt: true, updatedAt: true,
+      },
     });
     return ok(agents);
   } catch (err) {

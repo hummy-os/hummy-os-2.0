@@ -1,4 +1,5 @@
 import Link from "next/link";
+import dynamicLib from "next/dynamic";
 import {
   TrendingUp,
   Users,
@@ -19,8 +20,12 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Badge } from "@/components/ui/badge";
-import { EmptyState } from "@/components/ui/states";
-import { VoiceJarvisButton } from "@/components/ai/voice-jarvis-button";
+import { EmptyState, LoadingState } from "@/components/ui/states";
+
+const VoiceJarvisButton = dynamicLib(
+  () => import("@/components/ai/voice-jarvis-button").then((m) => ({ default: m.VoiceJarvisButton })),
+  { ssr: false, loading: () => <LoadingState label="Carregando Jarvis..." /> },
+);
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Dashboard · Hummy OS" };
@@ -170,6 +175,7 @@ export default async function DashboardPage() {
                 action={
                   <Link
                     href="/chat"
+                    prefetch={true}
                     className="rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-black"
                   >
                     Abrir Chat IA
@@ -182,6 +188,7 @@ export default async function DashboardPage() {
                   <li key={c.id}>
                     <Link
                       href={`/chat/${c.id}`}
+                      prefetch={true}
                       className="flex items-center justify-between rounded-lg border border-border-subtle bg-bg-base p-3 hover:bg-bg-elevated"
                     >
                       <div>
@@ -207,7 +214,7 @@ export default async function DashboardPage() {
           <CardContent>
             <div className="flex flex-wrap gap-2">
               {m.integrations.map((i) => (
-                <Link key={i.id} href="/integrations">
+                <Link key={i.id} href="/integrations" prefetch={true}>
                   <Badge
                     tone={i.status === "connected" ? "success" : "neutral"}
                   >
@@ -219,7 +226,7 @@ export default async function DashboardPage() {
             {connectedIntegrations === 0 && (
               <p className="mt-3 text-xs text-slate-400">
                 Nenhuma integração conectada.{" "}
-                <Link href="/integrations" className="text-brand-400">
+                <Link href="/integrations" prefetch={true} className="text-brand-400">
                   Conectar agora →
                 </Link>
               </p>
@@ -274,7 +281,7 @@ function PendingLink({
   count: number;
 }) {
   return (
-    <Link href={href}>
+    <Link href={href} prefetch={true}>
       <Card className="flex items-center justify-between p-4 transition-colors hover:bg-bg-elevated">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-bg-elevated text-brand-400">

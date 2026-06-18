@@ -12,11 +12,21 @@ export default async function ApprovalsPage() {
   const approvals = await prisma.approvalRequest.findMany({
     where: { organizationId: ctx.organization.id },
     orderBy: { createdAt: "desc" },
-    include: {
+    take: 50,
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      actionType: true,
+      riskLevel: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
       requestedBy: { select: { name: true } },
-      events: { orderBy: { createdAt: "asc" } },
+      events: {
+        orderBy: { createdAt: "asc" },
+      },
     },
-    take: 100,
   });
 
   const canDecide =

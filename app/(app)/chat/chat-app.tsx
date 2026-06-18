@@ -55,7 +55,7 @@ export function ChatApp({
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadConversations = useCallback(async () => {
-    const res = await fetch("/api/conversations");
+    const res = await fetch("/api/conversations?page=1&limit=50");
     const json = await res.json();
     if (json.ok) setConversations(json.data);
   }, []);

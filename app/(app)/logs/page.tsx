@@ -13,100 +13,115 @@ export const metadata = { title: "Logs · Hummy OS" };
 export default async function LogsPage({
   searchParams,
 }: {
-  searchParams: { level?: string; source?: string };
+  searchParams: { level?: string; source?: string; page?: string };
 }) {
   const ctx = await requirePermission("logs:view");
+  const page = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
+  const limit = 50;
+  const skip = (page - 1) * limit;
 
-  const [systemLogs, auditLogs] = await Promise.all([
+  const whereSystem = {
+    organizationId: ctx.organization.id,
+    level: (searchParams.level as never) || undefined,
+    source: searchParams.source || undefined,
+  };
+
+  const whereAudit = { organizationId: ctx.organization.id };
+
+  const [systemLogs, auditLogs, systemTotal, auditTotal] = await Promise.all([
     prisma.systemLog.findMany({
-      where: {
-        organizationId: ctx.organization.id,
-        level: (searchParams.level as never) || undefined,
-        source: searchParams.source || undefined,
-      },
+      where: whereSystem,
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: limit,
+      skip,
+      select: { id: true, level: true, message: true, source: true, createdAt: true },
     }),
     prisma.auditLog.findMany({
-      where: { organizationId: ctx.organization.id },
+      where: whereAudit,
       orderBy: { createdAt: "desc" },
-      take: 100,
-      include: { user: { select: { name: true } } },
+      take: limit,
+      skip,
+      select: { id: true, action: true, entityType: true, createdAt: true, userId: true, user: { select: { name: true } } },
     }),
+    prisma.systemLog.count({ where: whereSystem }),
+    prisma.auditLog.count({ where: whereAudit }),
   ]);
 
   return (
     <div>
       <PageHeader
-        title="Logs e auditoria"
-        description="Registro de ações, integrações e eventos do sistema. Senhas e tokens nunca são salvos."
+        title="Logs"
+        description="Registro de eventos do sistema e ações da equipe."
       />
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Auditoria (ações de usuários)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {auditLogs.length === 0 ? (
-              <EmptyState title="Sem registros de auditoria" />
-            ) : (
-              <Table>
-                <THead>
-                  <TR>
-                    <TH>Ação</TH>
-                    <TH>Usuário</TH>
-                    <TH>Quando</TH>
+      <Card className="mb-4">
+        <CardHeader>
+          <CardTitle>Sistema ({systemTotal} registros)</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {systemLogs.length === 0 ? (
+            <EmptyState title="Nenhum log de sistema encontrado" />
+          ) : (
+            <Table>
+              <THead>
+                <TR>
+                  <TH>Nível</TH>
+                  <TH>Origem</TH>
+                  <TH>Mensagem</TH>
+                  <TH>Data</TH>
+                </TR>
+              </THead>
+              <tbody>
+                {systemLogs.map((l) => (
+                  <TR key={l.id}>
+                    <TD>
+                      <StatusBadge value={l.level as never} />
+                    </TD>
+                    <TD className="font-mono text-xs">{l.source}</TD>
+                    <TD className="max-w-xs truncate">{l.message}</TD>
+                    <TD className="text-xs text-slate-400">
+                      {formatDateTime(l.createdAt)}
+                    </TD>
                   </TR>
-                </THead>
-                <tbody>
-                  {auditLogs.map((l) => (
-                    <TR key={l.id}>
-                      <TD className="font-mono text-xs">{l.action}</TD>
-                      <TD>{l.user?.name ?? "—"}</TD>
-                      <TD className="text-xs text-slate-500">
-                        {formatDateTime(l.createdAt)}
-                      </TD>
-                    </TR>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Logs do sistema</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {systemLogs.length === 0 ? (
-              <EmptyState title="Sem logs de sistema" />
-            ) : (
-              <Table>
-                <THead>
-                  <TR>
-                    <TH>Nível</TH>
-                    <TH>Origem</TH>
-                    <TH>Mensagem</TH>
+      <Card>
+        <CardHeader>
+          <CardTitle>Auditoria ({auditTotal} registros)</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {auditLogs.length === 0 ? (
+            <EmptyState title="Nenhum log de auditoria encontrado" />
+          ) : (
+            <Table>
+              <THead>
+                <TR>
+                  <TH>Usuário</TH>
+                  <TH>Ação</TH>
+                  <TH>Entidade</TH>
+                  <TH>Data</TH>
+                </TR>
+              </THead>
+              <tbody>
+                {auditLogs.map((l) => (
+                  <TR key={l.id}>
+                    <TD>{l.user?.name ?? "—"}</TD>
+                    <TD>{l.action}</TD>
+                    <TD className="font-mono text-xs">{l.entityType}</TD>
+                    <TD className="text-xs text-slate-400">
+                      {formatDateTime(l.createdAt)}
+                    </TD>
                   </TR>
-                </THead>
-                <tbody>
-                  {systemLogs.map((l) => (
-                    <TR key={l.id}>
-                      <TD>
-                        <StatusBadge value={l.level} />
-                      </TD>
-                      <TD className="text-xs">{l.source}</TD>
-                      <TD className="text-xs text-slate-300">{l.message}</TD>
-                    </TR>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/brand/logo";
@@ -10,10 +11,16 @@ import type { NavItem } from "@/lib/navigation";
 export function Sidebar({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
 
-  const groups = items.reduce<Record<string, NavItem[]>>((acc, item) => {
-    (acc[item.group] ??= []).push(item);
-    return acc;
-  }, {});
+  const groups = useMemo(() => {
+    return items.reduce<Record<string, NavItem[]>>((acc, item) => {
+      (acc[item.group] ??= []).push(item);
+      return acc;
+    }, {});
+  }, [items]);
+
+  function isActive(item: NavItem) {
+    return pathname === item.href || pathname.startsWith(item.href + "/");
+  }
 
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r border-border-subtle bg-bg-surface md:flex">
@@ -28,13 +35,12 @@ export function Sidebar({ items }: { items: NavItem[] }) {
             </p>
             <div className="space-y-0.5">
               {groupItems.map((item) => {
-                const active =
-                  pathname === item.href ||
-                  pathname.startsWith(item.href + "/");
+                const active = isActive(item);
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
+                    prefetch={true}
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
                       active

@@ -16,45 +16,36 @@ export default async function AgentsPage() {
   const agents = await prisma.agent.findMany({
     where: { organizationId: ctx.organization.id },
     orderBy: { name: "asc" },
+    select: { id: true, name: true, slug: true, description: true, status: true, modelName: true, roleType: true, avatarUrl: true, createdAt: true },
   });
 
-  return (
-    <div>
-      <PageHeader
-        title="Agentes IA"
-        description="Cada agente é um funcionário digital com função, modelo, ferramentas e permissões."
-      />
+  return ( <div>
+      <PageHeader title="Agentes IA" description="Gerencie os agentes de IA da sua equipe." />
       {agents.length === 0 ? (
-        <EmptyState
-          icon={<Bot size={20} />}
-          title="Nenhum agente"
-          description="Rode o seed para criar os agentes padrão da Hummy."
-        />
+        <EmptyState title="Nenhum agente criado" description="Crie seu primeiro agente de IA para começar." />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {agents.map((a) => (
-            <Link key={a.id} href={`/agents/${a.id}`}>
+          {agents.map((agent) => (
+            <Link key={agent.id} href={`/agents/${agent.id}`}>
               <Card className="h-full transition-colors hover:bg-bg-elevated">
-                <CardContent className="pt-5">
-                  <div className="flex items-start justify-between">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand/15 text-brand-400">
+                <CardContent className="p-5">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand-400">
                       <Bot size={20} />
                     </div>
-                    <StatusBadge value={a.status} />
-                  </div>
-                  <h3 className="mt-3 text-sm font-semibold text-slate-100">
-                    {a.name}
-                  </h3>
-                  <p className="mt-1 line-clamp-2 text-xs text-slate-400">
-                    {a.description}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    <Badge tone="purple">{a.modelName}</Badge>
-                    {a.requiresApprovalForActions && (
-                      <Badge tone="warning">
-                        <ShieldCheck size={11} /> Aprovação
-                      </Badge>
-                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="truncate text-sm font-semibold text-slate-100">{agent.name}</h3>
+                        <StatusBadge value={agent.status} />
+                      </div>
+                      {agent.description && (
+                        <p className="mt-1 line-clamp-2 text-xs text-slate-400">{agent.description}</p>
+                      )}
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        <Badge tone="neutral">{agent.roleType}</Badge>
+                        {agent.modelName && <Badge tone="info">{agent.modelName}</Badge>}
+                      </div>
+                    </div>
                   </div>
                 </CardContent>
               </Card>

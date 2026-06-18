@@ -13,11 +13,23 @@ export default async function TasksPage() {
     prisma.task.findMany({
       where: { organizationId: ctx.organization.id },
       orderBy: { createdAt: "desc" },
-      include: { assignedTo: { select: { id: true, name: true } } },
+      take: 100,
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        status: true,
+        priority: true,
+        createdAt: true,
+        updatedAt: true,
+        createdByUserId: true,
+        assignedToUserId: true,
+        assignedTo: { select: { id: true, name: true } },
+      },
     }),
     prisma.organizationMember.findMany({
       where: { organizationId: ctx.organization.id },
-      include: { user: { select: { id: true, name: true } } },
+      select: { user: { select: { id: true, name: true } } },
     }),
   ]);
 

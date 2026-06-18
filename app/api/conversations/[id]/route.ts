@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 async function loadOwned(id: string, organizationId: string, userId: string) {
   return prisma.conversation.findFirst({
     where: { id, organizationId, userId },
+    select: { id: true, title: true, pinned: true, agentId: true },
   });
 }
 
@@ -24,9 +25,25 @@ export async function GET(
         organizationId: ctx.organization.id,
         userId: ctx.user.id,
       },
-      include: {
-        agent: true,
-        messages: { orderBy: { createdAt: "asc" } },
+      select: {
+        id: true,
+        title: true,
+        pinned: true,
+        agentId: true,
+        createdAt: true,
+        updatedAt: true,
+        agent: { select: { id: true, name: true, slug: true } },
+        messages: {
+          orderBy: { createdAt: "asc" },
+          take: 200,
+          select: {
+            id: true,
+            role: true,
+            content: true,
+            createdAt: true,
+            metadata: true,
+          },
+        },
       },
     });
     if (!conversation) return fail("Conversa não encontrada", 404);
@@ -61,6 +78,7 @@ export async function PATCH(
             ? body.agentId
             : undefined,
       },
+      select: { id: true, title: true, pinned: true, agentId: true, updatedAt: true },
     });
     return ok(updated);
   } catch (err) {
@@ -82,6 +100,7 @@ export async function DELETE(
     );
     if (!existing) return fail("Conversa não encontrada", 404);
 
+    await prisma.message.deleteMany({ where: { conversationId: params.id } });
     await prisma.conversation.delete({ where: { id: params.id } });
     return ok({ deleted: true });
   } catch (err) {
