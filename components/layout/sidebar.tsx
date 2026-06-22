@@ -40,7 +40,7 @@ export function Sidebar({ items }: { items: NavItem[] }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    prefetch={true}
+                    prefetch={false}
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
                       active

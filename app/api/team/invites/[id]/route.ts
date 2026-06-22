@@ -1,8 +1,8 @@
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 /** Cancela um convite pendente. id = inviteId */
 export async function DELETE(
@@ -14,20 +14,22 @@ export async function DELETE(
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "team:manage")) return forbidden();
 
-    const invite = await prisma.invite.findFirst({
-      where: {
-        id: params.id,
-        organizationId: ctx.organization.id,
-        status: "pending",
-      },
-    });
+    const [invite] = await sql`
+      SELECT *
+      FROM "Invite"
+      WHERE "id" = ${params.id}
+        AND "organizationId" = ${ctx.organization.id}
+        AND "status" = 'pending'
+      LIMIT 1
+    `;
 
     if (!invite) return fail("Convite pendente nao encontrado", 404);
 
-    await prisma.invite.update({
-      where: { id: invite.id },
-      data: { status: "revoked" },
-    });
+    await sql`
+      UPDATE "Invite"
+      SET "status" = 'revoked'::"InviteStatus", "updatedAt" = CURRENT_TIMESTAMP
+      WHERE "id" = ${invite.id}
+    `;
 
     await createAuditLog({
       organizationId: ctx.organization.id,

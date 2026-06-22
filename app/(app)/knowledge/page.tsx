@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getKnowledgeForOrg } from "@/lib/db/app";
 import { formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,11 +12,7 @@ export const metadata = { title: "Conhecimento · Hummy OS" };
 
 export default async function KnowledgePage() {
   const ctx = await requirePermission("knowledge:view");
-  const docs = await prisma.knowledgeDocument.findMany({
-    where: { organizationId: ctx.organization.id },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
+  const docs = await getKnowledgeForOrg(ctx.organization.id);
 
   return (
     <div>

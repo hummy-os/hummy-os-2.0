@@ -12,6 +12,7 @@ export type NavItem = {
 export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: "LayoutDashboard", group: "Operação" },
 
+  { label: "Jarvis", href: "/jarvis", icon: "Bot", permission: "chat:use", group: "IA" },
   { label: "Chat IA", href: "/chat", icon: "MessageSquare", permission: "chat:use", group: "IA" },
   { label: "Agentes IA", href: "/agents", icon: "Bot", permission: "agents:view", group: "IA" },
 

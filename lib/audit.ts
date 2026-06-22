@@ -1,5 +1,5 @@
-import { prisma } from "@/lib/prisma";
-import { Prisma, type LogLevel } from "@prisma/client";
+import { sql } from "@/lib/db/neon";
+import type { LogLevel } from "@/lib/generated/prisma/client";
 
 type AuditInput = {
   organizationId?: string | null;
@@ -17,17 +17,28 @@ type AuditInput = {
  */
 export async function createAuditLog(input: AuditInput): Promise<void> {
   try {
-    await prisma.auditLog.create({
-      data: {
-        organizationId: input.organizationId ?? null,
-        userId: input.userId ?? null,
-        action: input.action,
-        entityType: input.entityType ?? null,
-        entityId: input.entityId ?? null,
-        metadata: sanitize(input.metadata ?? {}) as Prisma.InputJsonValue,
-        ipAddress: input.ipAddress ?? null,
-      },
-    });
+    await sql`
+      INSERT INTO "AuditLog" (
+        "id",
+        "organizationId",
+        "userId",
+        "action",
+        "entityType",
+        "entityId",
+        "metadata",
+        "ipAddress"
+      )
+      VALUES (
+        ${crypto.randomUUID()},
+        ${input.organizationId ?? null},
+        ${input.userId ?? null},
+        ${input.action},
+        ${input.entityType ?? null},
+        ${input.entityId ?? null},
+        ${JSON.stringify(sanitize(input.metadata ?? {}))}::jsonb,
+        ${input.ipAddress ?? null}
+      )
+    `;
   } catch (err) {
     // Auditoria nunca deve quebrar o fluxo principal.
     console.error("[audit] falha ao registrar log", err);
@@ -44,15 +55,24 @@ type SystemLogInput = {
 
 export async function createSystemLog(input: SystemLogInput): Promise<void> {
   try {
-    await prisma.systemLog.create({
-      data: {
-        organizationId: input.organizationId ?? null,
-        level: input.level ?? "info",
-        source: input.source,
-        message: input.message,
-        metadata: sanitize(input.metadata ?? {}) as Prisma.InputJsonValue,
-      },
-    });
+    await sql`
+      INSERT INTO "SystemLog" (
+        "id",
+        "organizationId",
+        "level",
+        "source",
+        "message",
+        "metadata"
+      )
+      VALUES (
+        ${crypto.randomUUID()},
+        ${input.organizationId ?? null},
+        ${input.level ?? "info"},
+        ${input.source},
+        ${input.message},
+        ${JSON.stringify(sanitize(input.metadata ?? {}))}::jsonb
+      )
+    `;
   } catch (err) {
     console.error("[systemLog] falha ao registrar", err);
   }

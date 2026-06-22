@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { env } from "@/lib/env";
 import {
@@ -9,6 +8,7 @@ import {
 } from "@/lib/meta/oauth";
 import { encryptSecret } from "@/lib/crypto";
 import { createSystemLog, createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 const SECRET = () => env.meta.encryptionSecret || env.encryptionKey;
 
@@ -36,30 +36,32 @@ export async function GET(req: Request) {
       () => short,
     );
 
-    await prisma.metaConnection.upsert({
-      where: { organizationId: ctx.organization.id },
-      update: {
-        status: "connected",
-        encryptedAccessToken: encryptSecret(long.accessToken, SECRET()),
-        tokenExpiresAt: long.expiresIn
-          ? new Date(Date.now() + long.expiresIn * 1000)
-          : null,
-        lastError: null,
-      },
-      create: {
-        organizationId: ctx.organization.id,
-        status: "connected",
-        encryptedAccessToken: encryptSecret(long.accessToken, SECRET()),
-        tokenExpiresAt: long.expiresIn
-          ? new Date(Date.now() + long.expiresIn * 1000)
-          : null,
-      },
-    });
+    await sql`
+      INSERT INTO "MetaConnection" (
+        "id", "organizationId", "status", "encryptedAccessToken",
+        "tokenExpiresAt", "lastError", "updatedAt"
+      )
+      VALUES (
+        ${crypto.randomUUID()}, ${ctx.organization.id}, 'connected',
+        ${encryptSecret(long.accessToken, SECRET())},
+        ${long.expiresIn ? new Date(Date.now() + long.expiresIn * 1000) : null},
+        NULL, NOW()
+      )
+      ON CONFLICT ("organizationId")
+      DO UPDATE SET
+        "status" = 'connected',
+        "encryptedAccessToken" = EXCLUDED."encryptedAccessToken",
+        "tokenExpiresAt" = EXCLUDED."tokenExpiresAt",
+        "lastError" = NULL,
+        "updatedAt" = NOW()
+    `;
 
-    await prisma.integration.updateMany({
-      where: { organizationId: ctx.organization.id, type: "meta_ads" },
-      data: { status: "connected", lastCheckedAt: new Date() },
-    });
+    await sql`
+      UPDATE "Integration"
+      SET "status" = 'connected', "lastCheckedAt" = NOW(), "updatedAt" = NOW()
+      WHERE "organizationId" = ${ctx.organization.id}
+        AND "type" = 'meta_ads'
+    `;
 
     await createAuditLog({
       organizationId: ctx.organization.id,
@@ -74,10 +76,11 @@ export async function GET(req: Request) {
     return res;
   } catch (err) {
     const message = err instanceof Error ? err.message : "erro desconhecido";
-    await prisma.metaConnection.updateMany({
-      where: { organizationId: ctx.organization.id },
-      data: { status: "error", lastError: message },
-    });
+    await sql`
+      UPDATE "MetaConnection"
+      SET "status" = 'error', "lastError" = ${message}, "updatedAt" = NOW()
+      WHERE "organizationId" = ${ctx.organization.id}
+    `;
     await createSystemLog({
       organizationId: ctx.organization.id,
       level: "error",

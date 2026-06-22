@@ -1,8 +1,8 @@
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { executeApproval } from "@/lib/services/approvals";
+import { sql } from "@/lib/db/neon";
 
 export async function POST(
   _req: Request,
@@ -13,9 +13,13 @@ export async function POST(
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "approvals:decide")) return forbidden();
 
-    const approval = await prisma.approvalRequest.findFirst({
-      where: { id: params.id, organizationId: ctx.organization.id },
-    });
+    const [approval] = await sql`
+      SELECT "id"
+      FROM "ApprovalRequest"
+      WHERE "id" = ${params.id}
+        AND "organizationId" = ${ctx.organization.id}
+      LIMIT 1
+    `;
     if (!approval) return fail("Aprovação não encontrada", 404);
 
     try {

@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getSalesPageData, toNumber } from "@/lib/db/app";
 import { formatBRL, formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatCard } from "@/components/ui/stat-card";
@@ -14,40 +14,12 @@ export const metadata = { title: "Vendas · Hummy OS" };
 
 export default async function SalesPage() {
   const ctx = await requirePermission("sales:view");
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  const { sales, todayAgg, monthAgg } = await getSalesPageData(ctx.organization.id);
 
-  const [sales, todayAgg, monthAgg] = await Promise.all([
-    prisma.sale.findMany({
-      where: { organizationId: ctx.organization.id },
-      orderBy: { createdAt: "desc" },
-      take: 200,
-    }),
-    prisma.sale.aggregate({
-      where: {
-        organizationId: ctx.organization.id,
-        createdAt: { gte: today },
-        status: "paid",
-      },
-      _sum: { amount: true },
-      _count: true,
-    }),
-    prisma.sale.aggregate({
-      where: {
-        organizationId: ctx.organization.id,
-        createdAt: { gte: monthStart },
-        status: "paid",
-      },
-      _sum: { amount: true },
-      _count: true,
-    }),
-  ]);
-
-  const monthTotal = Number(monthAgg._sum.amount ?? 0);
-  const ticket = monthAgg._count > 0 ? monthTotal / monthAgg._count : 0;
+  const monthTotal = toNumber(monthAgg.amount);
+  const monthCount = toNumber(monthAgg.count);
+  const todayCount = toNumber(todayAgg.count);
+  const ticket = monthCount > 0 ? monthTotal / monthCount : 0;
 
   return (
     <div>
@@ -55,15 +27,15 @@ export default async function SalesPage() {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard
           label="Total hoje"
-          value={formatBRL(Number(todayAgg._sum.amount ?? 0))}
-          hint={`${todayAgg._count} venda(s)`}
+          value={formatBRL(toNumber(todayAgg.amount))}
+          hint={`${todayCount} venda(s)`}
           icon={<DollarSign size={18} />}
           tone="success"
         />
         <StatCard
           label="Total no mês"
           value={formatBRL(monthTotal)}
-          hint={`${monthAgg._count} venda(s)`}
+          hint={`${monthCount} venda(s)`}
           icon={<ShoppingCart size={18} />}
         />
         <StatCard label="Ticket médio" value={formatBRL(ticket)} />

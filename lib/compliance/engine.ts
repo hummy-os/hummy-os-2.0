@@ -1,4 +1,4 @@
-import type { RiskLevel } from "@prisma/client";
+import type { RiskLevel } from "@/lib/generated/prisma/client";
 
 export type ComplianceIssue = {
   term: string;

@@ -4,7 +4,12 @@
 // ╚═══════════════════════════════════════════════════════════════════╝
 
 generator client {
-  provider = "prisma-client-js"
+  provider            = "prisma-client"
+  output              = "../lib/generated/prisma"
+  engineType          = "client"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
 }
 
 datasource db {
@@ -204,12 +209,13 @@ model Organization {
   slug      String    @unique
   logoUrl   String?
   status    OrgStatus @default(active)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
 
   members            OrganizationMember[]
   invites            Invite[]
   agents             Agent[]
+  openClawConnections OpenClawConnection[]
   conversations      Conversation[]
   recommendations    AiRecommendation[]
   approvals          ApprovalRequest[]
@@ -236,8 +242,8 @@ model User {
   passwordHash String?
   avatarUrl    String?
   status       UserStatus @default(invited)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt @default(now())
   lastLoginAt  DateTime?
 
   memberships        OrganizationMember[]
@@ -251,6 +257,7 @@ model User {
   approvalsApproved  ApprovalRequest[]    @relation("ApprovedBy")
   approvalsRejected  ApprovalRequest[]    @relation("RejectedBy")
   approvalEvents     ApprovalEvent[]
+  agentAccessGrants  AgentAccessGrant[]
   assignedLeads      Lead[]
   auditLogs          AuditLog[]
   aiUsageRecords     AiUsageRecord[]
@@ -262,7 +269,7 @@ model OrganizationMember {
   organizationId String
   role           Role     @default(readonly)
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime @updatedAt @default(now())
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -281,8 +288,8 @@ model Invite {
   invitedById    String?
   expiresAt      DateTime
   acceptedAt     DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   invitedBy    User?        @relation("InvitedBy", fields: [invitedById], references: [id])
@@ -311,7 +318,7 @@ model PasswordResetToken {
   tokenHash String    @unique
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime  @default(now())
+  createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -325,6 +332,7 @@ model PasswordResetToken {
 model Agent {
   id                         String        @id @default(cuid())
   organizationId             String
+  openClawConnectionId       String?
   name                       String
   slug                       String
   description                String?
@@ -337,11 +345,16 @@ model Agent {
   maxTokens                  Int           @default(2048)
   status                     EntityStatus  @default(active)
   allowedTools               Json          @default("[]")
+  accessMode                 String        @default("all") // all | roles | users
+  allowedRoles               Json          @default("[]")
+  managerRoles               Json          @default("[]")
   requiresApprovalForActions Boolean       @default(true)
-  createdAt                  DateTime      @default(now())
-  updatedAt                  DateTime      @updatedAt
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt @default(now())
 
   organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  openClawConnection OpenClawConnection? @relation(fields: [openClawConnectionId], references: [id], onDelete: SetNull)
+  accessGrants   AgentAccessGrant[]
   conversations   Conversation[]
   recommendations AiRecommendation[]
   aiUsageRecords  AiUsageRecord[]
@@ -350,6 +363,23 @@ model Agent {
 
   @@unique([organizationId, slug])
   @@index([organizationId])
+  @@index([openClawConnectionId])
+}
+
+model AgentAccessGrant {
+  id        String   @id @default(cuid())
+  agentId   String
+  userId    String
+  canUse    Boolean  @default(true)
+  canManage Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, userId])
+  @@index([userId])
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -364,8 +394,8 @@ model Conversation {
   title          String             @default("Nova conversa")
   status         ConversationStatus @default(active)
   pinned         Boolean            @default(false)
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -382,7 +412,7 @@ model Message {
   role           MessageRole
   content        String
   metadata       Json        @default("{}")
-  createdAt      DateTime    @default(now())
+  createdAt      DateTime @default(now())
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -405,8 +435,8 @@ model AiRecommendation {
   relatedEntityId   String?
   suggestedAction   Json                 @default("{}")
   status            RecommendationStatus @default(pending)
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   agent        Agent?       @relation(fields: [agentId], references: [id])
@@ -434,8 +464,8 @@ model ApprovalRequest {
   rejectedByUserId   String?
   reason             String?
   result             Json?
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt @default(now())
   executedAt         DateTime?
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -480,8 +510,8 @@ model Task {
   dueDate           DateTime?
   relatedEntityType String?
   relatedEntityId   String?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignedTo   User?        @relation("AssignedTo", fields: [assignedToUserId], references: [id])
@@ -505,8 +535,8 @@ model Creative {
   status         CreativeStatus @default(draft)
   fileUrl        String?
   metadata       Json           @default("{}")
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
 
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   versions     CreativeVersion[]
@@ -536,7 +566,7 @@ model CreativeReview {
   reviewerId String?
   status     CreativeStatus
   notes      String?
-  createdAt  DateTime       @default(now())
+  createdAt  DateTime @default(now())
 
   creative Creative @relation(fields: [creativeId], references: [id], onDelete: Cascade)
 
@@ -559,7 +589,7 @@ model ComplianceCheck {
   suggestions      Json      @default("[]")
   status           String    @default("done")
   checkedByAgentId String?
-  createdAt        DateTime  @default(now())
+  createdAt        DateTime @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -579,8 +609,8 @@ model Lead {
   source           String?
   status           LeadStatus @default(new)
   assignedToUserId String?
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignedTo   User?        @relation(fields: [assignedToUserId], references: [id])
@@ -625,8 +655,8 @@ model Sale {
   amount         Decimal    @db.Decimal(12, 2)
   status         SaleStatus @default(paid)
   source         String?
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   lead         Lead?        @relation(fields: [leadId], references: [id])
@@ -649,8 +679,8 @@ model KnowledgeDocument {
   category       String?
   status         KnowledgeStatus @default(ready)
   agentId        String?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
 
   organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   chunks       KnowledgeChunk[]
@@ -683,8 +713,8 @@ model Integration {
   status         IntegrationStatus @default(not_configured)
   config         Json              @default("{}")
   lastCheckedAt  DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
 
   organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   credentials  IntegrationCredential[]
@@ -701,11 +731,32 @@ model IntegrationCredential {
   // Valor SEMPRE criptografado em repouso (encryptSecret).
   encryptedValue String
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime @updatedAt @default(now())
 
   integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
 
   @@unique([integrationId, key])
+}
+
+model OpenClawConnection {
+  id                   String            @id @default(cuid())
+  organizationId       String
+  name                 String
+  gatewayUrl           String
+  encryptedAuthToken   String
+  externalAgentId      String            @default("main")
+  status               IntegrationStatus @default(not_configured)
+  isDefault            Boolean           @default(false)
+  lastCheckedAt        DateTime?
+  lastError            String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agents       Agent[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -723,8 +774,8 @@ model MetaConnection {
   tokenExpiresAt       DateTime?
   lastSyncedAt         DateTime?
   lastError            String?
-  createdAt            DateTime          @default(now())
-  updatedAt            DateTime          @updatedAt
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt @default(now())
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   adAccounts   MetaAdAccount[]
@@ -741,7 +792,7 @@ model MetaAdAccount {
   pixelId      String?
   selected     Boolean  @default(false)
   createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  updatedAt    DateTime @updatedAt @default(now())
 
   connection MetaConnection      @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   campaigns  MetaCampaignCache[]
@@ -834,7 +885,7 @@ model MetaActionRequest {
   payload        Json     @default("{}")
   status         String   @default("pending")
   createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  updatedAt      DateTime @updatedAt @default(now())
 
   runs MetaActionRun[]
 
@@ -848,7 +899,7 @@ model MetaActionRun {
   before     Json?
   after      Json?
   error      String?
-  createdAt  DateTime  @default(now())
+  createdAt  DateTime @default(now())
   finishedAt DateTime?
 
   action MetaActionRequest @relation(fields: [actionId], references: [id], onDelete: Cascade)
@@ -947,7 +998,7 @@ model UsageLimit {
   agentId         String?
   monthlyLimitUsd Decimal  @db.Decimal(12, 2)
   createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  updatedAt       DateTime @updatedAt @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   agent        Agent?       @relation(fields: [agentId], references: [id])
@@ -967,7 +1018,7 @@ model Report {
   content          String?
   data             Json       @default("{}")
   createdByAgentId String?
-  createdAt        DateTime   @default(now())
+  createdAt        DateTime @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   agent        Agent?       @relation(fields: [createdByAgentId], references: [id])

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
+import { ALL_ROLES, ROLE_LABELS } from "@/lib/permissions";
 
 type Agent = {
   id: string;
@@ -18,14 +19,25 @@ type Agent = {
   status: string;
   requiresApprovalForActions: boolean;
   allowedTools: string[];
+  openClawConnectionId: string | null;
+  accessMode: string;
+  allowedRoles: string[];
+  managerRoles: string[];
+  accessGrants?: { userId: string; canUse: boolean; canManage: boolean }[];
 };
+type OpenClawConnection = { id: string; name: string; status: string };
+type Member = { id: string; name: string; email: string; role: string };
 
 export function AgentEditor({
   agent,
   canManage,
+  openClawConnections,
+  members,
 }: {
   agent: Agent;
   canManage: boolean;
+  openClawConnections: OpenClawConnection[];
+  members: Member[];
 }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
@@ -45,10 +57,16 @@ export function AgentEditor({
         systemPrompt: form.get("systemPrompt"),
         modelProvider: form.get("modelProvider"),
         modelName: form.get("modelName"),
+        openClawConnectionId: form.get("openClawConnectionId") || null,
         temperature: Number(form.get("temperature")),
         maxTokens: Number(form.get("maxTokens")),
         status: form.get("status"),
         requiresApprovalForActions: form.get("requiresApproval") === "on",
+        accessMode: form.get("accessMode"),
+        allowedRoles: form.getAll("allowedRoles"),
+        managerRoles: form.getAll("managerRoles"),
+        allowedUserIds: form.getAll("allowedUserIds"),
+        managerUserIds: form.getAll("managerUserIds"),
       }),
     });
     const json = await res.json();
@@ -128,8 +146,25 @@ export function AgentEditor({
               defaultValue={agent.modelProvider}
               disabled={!canManage}
             >
+              <option value="openclaw">OpenClaw</option>
               <option value="anthropic">Anthropic</option>
               <option value="openai">OpenAI</option>
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="openClawConnectionId">Conexão OpenClaw</Label>
+            <Select
+              id="openClawConnectionId"
+              name="openClawConnectionId"
+              defaultValue={agent.openClawConnectionId ?? ""}
+              disabled={!canManage}
+            >
+              <option value="">Usar padrão/global</option>
+              {openClawConnections.map((connection) => (
+                <option key={connection.id} value={connection.id}>
+                  {connection.name} ({connection.status})
+                </option>
+              ))}
             </Select>
           </div>
           <div>
@@ -191,6 +226,66 @@ export function AgentEditor({
             Exige aprovação humana para ações
           </label>
 
+          <div className="space-y-3 rounded-lg border border-border-subtle bg-bg-base p-3">
+            <div>
+              <Label htmlFor="accessMode">Acesso ao agente</Label>
+              <Select
+                id="accessMode"
+                name="accessMode"
+                defaultValue={agent.accessMode ?? "all"}
+                disabled={!canManage}
+              >
+                <option value="all">Todos com chat</option>
+                <option value="roles">Somente cargos</option>
+                <option value="users">Somente usuários escolhidos</option>
+              </Select>
+            </div>
+            <CheckList
+              title="Cargos que podem usar"
+              name="allowedRoles"
+              values={agent.allowedRoles ?? []}
+              disabled={!canManage}
+              options={ALL_ROLES.map((role) => ({
+                value: role,
+                label: ROLE_LABELS[role],
+              }))}
+            />
+            <CheckList
+              title="Cargos que podem mexer"
+              name="managerRoles"
+              values={agent.managerRoles ?? []}
+              disabled={!canManage}
+              options={ALL_ROLES.map((role) => ({
+                value: role,
+                label: ROLE_LABELS[role],
+              }))}
+            />
+            <CheckList
+              title="Usuários que podem usar"
+              name="allowedUserIds"
+              values={(agent.accessGrants ?? [])
+                .filter((g) => g.canUse)
+                .map((g) => g.userId)}
+              disabled={!canManage}
+              options={members.map((member) => ({
+                value: member.id,
+                label: `${member.name} · ${member.email}`,
+              }))}
+            />
+            <CheckList
+              title="Usuários que podem mexer"
+              name="managerUserIds"
+              values={(agent.accessGrants ?? [])
+                .filter((g) => g.canManage)
+                .map((g) => g.userId)}
+              disabled={!canManage}
+              options={members.map((member) => ({
+                value: member.id,
+                label: `${member.name} · ${member.email}`,
+              }))}
+            />
+          </div>
+
           {msg && (
             <p className="text-xs text-slate-400">{msg}</p>
           )}
@@ -202,5 +297,43 @@ export function AgentEditor({
         </CardContent>
       </Card>
     </form>
+  );
+}
+
+function CheckList({
+  title,
+  name,
+  values,
+  options,
+  disabled,
+}: {
+  title: string;
+  name: string;
+  values: string[];
+  options: { value: string; label: string }[];
+  disabled: boolean;
+}) {
+  return (
+    <div>
+      <p className="mb-2 text-xs font-medium text-slate-300">{title}</p>
+      <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border-subtle p-2">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className="flex items-center gap-2 text-[11px] text-slate-400"
+          >
+            <input
+              type="checkbox"
+              name={name}
+              value={option.value}
+              defaultChecked={values.includes(option.value)}
+              disabled={disabled}
+              className="accent-brand"
+            />
+            <span className="truncate">{option.label}</span>
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }

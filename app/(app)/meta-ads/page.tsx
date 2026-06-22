@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Megaphone, Plug } from "lucide-react";
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getMetaAdsPageData, toNumber } from "@/lib/db/app";
 import { env } from "@/lib/env";
 import { formatBRL, formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
@@ -18,10 +18,7 @@ export const metadata = { title: "Meta Ads · Hummy OS" };
 export default async function MetaAdsPage() {
   const ctx = await requirePermission("meta:view");
 
-  const connection = await prisma.metaConnection.findUnique({
-    where: { organizationId: ctx.organization.id },
-    include: { adAccounts: true },
-  });
+  const { connection, campaigns } = await getMetaAdsPageData(ctx.organization.id);
 
   const connected = connection?.status === "connected";
 
@@ -53,15 +50,8 @@ export default async function MetaAdsPage() {
     );
   }
 
-  const campaigns = await prisma.metaCampaignCache.findMany({
-    where: { adAccount: { connectionId: connection!.id } },
-    include: { insights: { orderBy: { syncedAt: "desc" }, take: 1 } },
-    orderBy: { name: "asc" },
-    take: 100,
-  });
-
   const totalSpend = campaigns.reduce(
-    (acc, c) => acc + Number(c.insights[0]?.spend ?? 0),
+    (acc, c) => acc + toNumber(c.insights?.[0]?.spend),
     0,
   );
   const activeCount = campaigns.filter((c) => c.status === "ACTIVE").length;
@@ -122,10 +112,10 @@ export default async function MetaAdsPage() {
                           {c.status ?? "—"}
                         </Badge>
                       </TD>
-                      <TD>{i ? formatBRL(Number(i.spend)) : "—"}</TD>
-                      <TD>{i ? `${i.ctr.toFixed(2)}%` : "—"}</TD>
-                      <TD>{i?.cpa ? formatBRL(Number(i.cpa)) : "—"}</TD>
-                      <TD>{i?.roas ? `${i.roas.toFixed(2)}x` : "—"}</TD>
+                      <TD>{i ? formatBRL(toNumber(i.spend)) : "—"}</TD>
+                      <TD>{i ? `${toNumber(i.ctr).toFixed(2)}%` : "—"}</TD>
+                      <TD>{i?.cpa ? formatBRL(toNumber(i.cpa)) : "—"}</TD>
+                      <TD>{i?.roas ? `${toNumber(i.roas).toFixed(2)}x` : "—"}</TD>
                     </TR>
                   );
                 })}

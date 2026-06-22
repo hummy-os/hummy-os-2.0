@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { sql } from "@/lib/db/neon";
 import { estimateCost } from "./cost";
 
 export async function recordAiUsage(input: {
@@ -16,19 +16,38 @@ export async function recordAiUsage(input: {
     input.inputTokens,
     input.outputTokens,
   );
-  await prisma.aiUsageRecord.create({
-    data: {
-      organizationId: input.organizationId,
-      userId: input.userId ?? null,
-      agentId: input.agentId ?? null,
-      provider: input.provider,
-      model: input.model,
-      inputTokens: input.inputTokens,
-      outputTokens: input.outputTokens,
-      totalTokens: total,
-      estimatedCostUsd: usd.toFixed(6),
-      estimatedCostBrl: brl.toFixed(6),
-    },
-  });
+  try {
+    await sql`
+      INSERT INTO "AiUsageRecord" (
+        "id",
+        "organizationId",
+        "userId",
+        "agentId",
+        "provider",
+        "model",
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "estimatedCostUsd",
+        "estimatedCostBrl"
+      )
+      VALUES (
+        ${crypto.randomUUID()},
+        ${input.organizationId},
+        ${input.userId ?? null},
+        ${input.agentId ?? null},
+        ${input.provider},
+        ${input.model},
+        ${input.inputTokens},
+        ${input.outputTokens},
+        ${total},
+        ${usd.toFixed(6)},
+        ${brl.toFixed(6)}
+      )
+    `;
+  } catch (err) {
+    console.error("[aiUsage] falha ao registrar uso", err);
+  }
+
   return { total, usd, brl };
 }

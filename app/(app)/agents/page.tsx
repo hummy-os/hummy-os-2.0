@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { Bot, ShieldCheck } from "lucide-react";
+import { Bot } from "lucide-react";
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getAgentsForOrg } from "@/lib/db/app";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,11 +13,7 @@ export const metadata = { title: "Agentes IA · Hummy OS" };
 
 export default async function AgentsPage() {
   const ctx = await requirePermission("agents:view");
-  const agents = await prisma.agent.findMany({
-    where: { organizationId: ctx.organization.id },
-    orderBy: { name: "asc" },
-    select: { id: true, name: true, slug: true, description: true, status: true, modelName: true, roleType: true, avatarUrl: true, createdAt: true },
-  });
+  const agents = await getAgentsForOrg(ctx.organization.id);
 
   return ( <div>
       <PageHeader title="Agentes IA" description="Gerencie os agentes de IA da sua equipe." />
@@ -43,7 +39,12 @@ export default async function AgentsPage() {
                       )}
                       <div className="mt-2 flex flex-wrap gap-1">
                         <Badge tone="neutral">{agent.roleType}</Badge>
-                        {agent.modelName && <Badge tone="info">{agent.modelName}</Badge>}
+                        <Badge tone="info">
+                          {agent.openClawConnectionName ?? agent.modelName}
+                        </Badge>
+                        {agent.accessMode !== "all" && (
+                          <Badge tone="warning">acesso limitado</Badge>
+                        )}
                       </div>
                     </div>
                   </div>

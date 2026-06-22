@@ -1,5 +1,5 @@
-import { prisma } from "@/lib/prisma";
-import { Prisma, type LogLevel } from "@prisma/client";
+import type { LogLevel } from "@/lib/generated/prisma/client";
+import { sql } from "@/lib/db/neon";
 
 type Input = {
   organizationId?: string | null;
@@ -16,19 +16,18 @@ type Input = {
 /** Registra uma chamada de integração (OpenClaw, Meta, etc). Nunca loga tokens. */
 export async function createIntegrationLog(input: Input): Promise<void> {
   try {
-    await prisma.integrationLog.create({
-      data: {
-        organizationId: input.organizationId ?? null,
-        integrationId: input.integrationId ?? null,
-        provider: input.provider,
-        level: input.level ?? "info",
-        action: input.action,
-        message: input.message ?? null,
-        request: scrub(input.request),
-        response: scrub(input.response),
-        durationMs: input.durationMs ?? null,
-      },
-    });
+    await sql`
+      INSERT INTO "IntegrationLog" (
+        "id", "organizationId", "integrationId", "provider", "level", "action",
+        "message", "request", "response", "durationMs"
+      )
+      VALUES (
+        ${crypto.randomUUID()}, ${input.organizationId ?? null},
+        ${input.integrationId ?? null}, ${input.provider}, ${input.level ?? "info"},
+        ${input.action}, ${input.message ?? null}, ${JSON.stringify(scrub(input.request))}::jsonb,
+        ${JSON.stringify(scrub(input.response))}::jsonb, ${input.durationMs ?? null}
+      )
+    `;
   } catch (err) {
     console.error("[integrationLog] falha", err);
   }
@@ -36,16 +35,16 @@ export async function createIntegrationLog(input: Input): Promise<void> {
 
 const SENSITIVE = ["token", "secret", "authorization", "apikey", "password"];
 
-function scrub(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  if (value == null) return Prisma.JsonNull;
+function scrub(value: unknown): unknown {
+  if (value == null) return null;
   try {
     const json = JSON.parse(
       JSON.stringify(value, (key, val) =>
         SENSITIVE.some((s) => key.toLowerCase().includes(s)) ? "[redacted]" : val,
       ),
     );
-    return json as Prisma.InputJsonValue;
+    return json;
   } catch {
-    return Prisma.JsonNull;
+    return null;
   }
 }

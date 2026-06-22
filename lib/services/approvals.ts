@@ -1,7 +1,6 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
 import { createAuditLog, createSystemLog } from "@/lib/audit";
 import { env } from "@/lib/env";
+import { sql } from "@/lib/db/neon";
 
 /**
  * Executor central de ações aprovadas. Cada actionType perigoso é
@@ -9,44 +8,40 @@ import { env } from "@/lib/env";
  * execução falha de forma controlada (não quebra o sistema).
  */
 export async function executeApproval(approvalId: string, userId: string) {
-  const approval = await prisma.approvalRequest.findUnique({
-    where: { id: approvalId },
-    include: { events: false },
-  });
+  const [approval] = await sql`
+    SELECT *
+    FROM "ApprovalRequest"
+    WHERE "id" = ${approvalId}
+    LIMIT 1
+  `;
   if (!approval) throw new Error("Aprovação não encontrada");
   if (approval.status !== "approved") {
     throw new Error("Apenas aprovações aprovadas podem ser executadas.");
   }
 
-  await prisma.approvalEvent.create({
-    data: {
-      approvalId,
-      userId,
-      type: "execution_started",
-      message: `Iniciando execução de ${approval.actionType}`,
-    },
-  });
+  await sql`
+    INSERT INTO "ApprovalEvent" ("id", "approvalId", "userId", "type", "message")
+    VALUES (${crypto.randomUUID()}, ${approvalId}, ${userId}, 'execution_started', ${`Iniciando execução de ${approval.actionType}`})
+  `;
 
   try {
     const result = await dispatch(approval.actionType, approval.payload, approval.organizationId);
 
-    const updated = await prisma.approvalRequest.update({
-      where: { id: approvalId },
-      data: {
-        status: "executed",
-        executedAt: new Date(),
-        result: result as Prisma.InputJsonValue,
-      },
-    });
+    const [updated] = await sql`
+      UPDATE "ApprovalRequest"
+      SET
+        "status" = 'executed',
+        "executedAt" = NOW(),
+        "result" = ${JSON.stringify(result)}::jsonb,
+        "updatedAt" = NOW()
+      WHERE "id" = ${approvalId}
+      RETURNING *
+    `;
 
-    await prisma.approvalEvent.create({
-      data: {
-        approvalId,
-        userId,
-        type: "executed",
-        message: "Ação executada com sucesso.",
-      },
-    });
+    await sql`
+      INSERT INTO "ApprovalEvent" ("id", "approvalId", "userId", "type", "message")
+      VALUES (${crypto.randomUUID()}, ${approvalId}, ${userId}, 'executed', 'Ação executada com sucesso.')
+    `;
     await createAuditLog({
       organizationId: approval.organizationId,
       userId,
@@ -58,13 +53,15 @@ export async function executeApproval(approvalId: string, userId: string) {
     return updated;
   } catch (err) {
     const message = err instanceof Error ? err.message : "erro desconhecido";
-    await prisma.approvalRequest.update({
-      where: { id: approvalId },
-      data: { status: "failed", result: { error: message } },
-    });
-    await prisma.approvalEvent.create({
-      data: { approvalId, userId, type: "failed", message },
-    });
+    await sql`
+      UPDATE "ApprovalRequest"
+      SET "status" = 'failed', "result" = ${JSON.stringify({ error: message })}::jsonb, "updatedAt" = NOW()
+      WHERE "id" = ${approvalId}
+    `;
+    await sql`
+      INSERT INTO "ApprovalEvent" ("id", "approvalId", "userId", "type", "message")
+      VALUES (${crypto.randomUUID()}, ${approvalId}, ${userId}, 'failed', ${message})
+    `;
     await createSystemLog({
       organizationId: approval.organizationId,
       level: "error",
@@ -88,30 +85,30 @@ async function dispatch(
         "Meta Ads não configurado. Conecte uma conta para executar ações de tráfego.",
       );
     }
-    const connection = await prisma.metaConnection.findUnique({
-      where: { organizationId },
-    });
+    const [connection] = await sql`
+      SELECT *
+      FROM "MetaConnection"
+      WHERE "organizationId" = ${organizationId}
+      LIMIT 1
+    `;
     if (!connection?.encryptedAccessToken) {
       throw new Error("Conta Meta não conectada — sem token para executar.");
     }
     // A execução real ocorre no worker (executeApprovedMetaAction).
     // Aqui registramos o request para o worker processar.
     const meta = payload as { targetId?: string };
-    await prisma.metaActionRequest.create({
-      data: {
-        organizationId,
-        approvalId: undefined,
-        actionType,
-        targetType: actionType.includes("campaign")
-          ? "campaign"
-          : actionType.includes("adset")
-            ? "adset"
-            : "ad",
-        targetId: meta.targetId ?? "unknown",
-        payload: payload as never,
-        status: "queued",
-      },
-    });
+    await sql`
+      INSERT INTO "MetaActionRequest" (
+        "id", "organizationId", "approvalId", "actionType", "targetType",
+        "targetId", "payload", "status", "updatedAt"
+      )
+      VALUES (
+        ${crypto.randomUUID()}, ${organizationId}, NULL, ${actionType},
+        ${actionType.includes("campaign") ? "campaign" : actionType.includes("adset") ? "adset" : "ad"},
+        ${meta.targetId ?? "unknown"}, ${JSON.stringify(payload ?? {})}::jsonb,
+        'queued', NOW()
+      )
+    `;
     return { queued: true, note: "Ação enfileirada para execução pelo worker." };
   }
 

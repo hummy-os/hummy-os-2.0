@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getCreativesForOrg } from "@/lib/db/app";
 import { formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,11 +13,7 @@ export const metadata = { title: "Criativos · Hummy OS" };
 
 export default async function CreativesPage() {
   const ctx = await requirePermission("creatives:view");
-  const creatives = await prisma.creative.findMany({
-    where: { organizationId: ctx.organization.id },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
+  const creatives = await getCreativesForOrg(ctx.organization.id);
 
   return (
     <div>

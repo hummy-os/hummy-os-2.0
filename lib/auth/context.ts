@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import type { Organization, Role, User } from "@prisma/client";
+import type { Organization, Role, User } from "@/lib/generated/prisma/client";
 import { getSessionUser } from "./session";
 import {
   hasPermission,

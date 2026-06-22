@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plug, Bot, Megaphone, Webhook, Github, Mail, MessageCircle } from "lucide-react";
+import { Plug, Bot, Megaphone, Webhook, Github, Mail, MessageCircle, Plus } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -13,6 +13,17 @@ type OpenClaw = {
   tokenMasked: string;
   status: string;
   lastCheckedAt: string | null;
+  connections: {
+    id: string;
+    name: string;
+    gatewayUrl: string;
+    externalAgentId: string;
+    status: string;
+    isDefault: boolean;
+    tokenMasked: string;
+    lastCheckedAt: string | null;
+    lastError: string | null;
+  }[];
 };
 type Meta = {
   appConfigured: boolean;
@@ -51,6 +62,7 @@ export function IntegrationsGrid({
   recentLogs: Log[];
 }) {
   const [ocStatus, setOcStatus] = useState(openclaw.status);
+  const [connections, setConnections] = useState(openclaw.connections);
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState<string | null>(null);
 
@@ -60,7 +72,7 @@ export function IntegrationsGrid({
     const res = await fetch("/api/integrations/openclaw/test", {
       method: "POST",
     });
-    const json = await res.json();
+    const json = await readApiJson(res);
     if (json.ok) {
       setOcStatus(
         json.data.healthy
@@ -79,6 +91,66 @@ export function IntegrationsGrid({
     } else {
       setTestMsg(json.error ?? "Falha no teste");
     }
+    setTesting(false);
+  }
+
+  async function saveConnection(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setTesting(true);
+    setTestMsg(null);
+    const formElement = e.currentTarget;
+    const form = new FormData(formElement);
+
+    try {
+      const res = await fetch("/api/integrations/openclaw/connections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: form.get("name"),
+          gatewayUrl: form.get("gatewayUrl"),
+          authToken: form.get("authToken"),
+          externalAgentId: form.get("externalAgentId") || "main",
+          isDefault: form.get("isDefault") === "on",
+        }),
+      });
+      const json = await readApiJson(res);
+      if (json.ok) {
+        const list = await fetch("/api/integrations/openclaw/connections");
+        const listJson = await readApiJson(list);
+        if (listJson.ok) setConnections(listJson.data);
+        setTestMsg("Conexão salva.");
+        formElement.reset();
+      } else {
+        setTestMsg(json.error ?? "Falha ao salvar conexão.");
+      }
+    } catch (error) {
+      setTestMsg(
+        error instanceof Error
+          ? error.message
+          : "Falha ao salvar conexão.",
+      );
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function testConnection(id: string) {
+    setTesting(true);
+    setTestMsg(null);
+    const res = await fetch(`/api/integrations/openclaw/connections/${id}/test`, {
+      method: "POST",
+    });
+    const json = await readApiJson(res);
+    setTestMsg(
+      json.ok
+        ? json.data.healthy
+          ? "Conexão OK."
+          : json.data.lastError ?? "Conexão com erro."
+        : json.error ?? "Falha no teste.",
+    );
+    const list = await fetch("/api/integrations/openclaw/connections");
+    const listJson = await readApiJson(list);
+    if (listJson.ok) setConnections(listJson.data);
     setTesting(false);
   }
 
@@ -107,11 +179,97 @@ export function IntegrationsGrid({
               Configurado por variáveis de ambiente: OPENCLAW_BASE_URL,
               OPENCLAW_AUTH_TOKEN, OPENCLAW_DEFAULT_AGENT_ID.
             </p>
+            <div className="space-y-2 pt-2">
+              {connections.length === 0 ? (
+                <p className="rounded-lg border border-border-subtle bg-bg-base p-3 text-xs text-slate-500">
+                  Nenhuma conexão OpenClaw cadastrada no sistema.
+                </p>
+              ) : (
+                connections.map((connection) => (
+                  <div
+                    key={connection.id}
+                    className="rounded-lg border border-border-subtle bg-bg-base p-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-slate-200">
+                          {connection.name}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {connection.gatewayUrl} · agente {connection.externalAgentId}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Token {connection.tokenMasked}
+                          {connection.isDefault ? " · padrão" : ""}
+                        </p>
+                        {connection.lastError && (
+                          <p className="text-[11px] text-red-300">
+                            {connection.lastError}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <StatusBadge value={connection.status} />
+                        {canManage && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => testConnection(connection.id)}
+                            loading={testing}
+                          >
+                            Testar
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
             {canManage && (
-              <div className="flex items-center gap-3 pt-2">
+              <div className="flex flex-col gap-3 pt-2">
                 <Button size="sm" onClick={testOpenClaw} loading={testing}>
-                  Testar conexão
+                  Testar padrão legado
                 </Button>
+                <form
+                  onSubmit={saveConnection}
+                  className="grid grid-cols-1 gap-2 rounded-lg border border-border-subtle bg-bg-base p-3 md:grid-cols-2"
+                >
+                  <input
+                    name="name"
+                    required
+                    placeholder="Nome da conexão"
+                    className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-xs text-slate-200"
+                  />
+                  <input
+                    name="gatewayUrl"
+                    required
+                    placeholder="https://openclaw.exemplo.com"
+                    className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-xs text-slate-200"
+                  />
+                  <p className="md:col-span-2 text-[11px] text-slate-500">
+                    Use uma URL acessível pela Cloudflare, como túnel HTTPS. IP local ou localhost não responde no deploy.
+                  </p>
+                  <input
+                    name="authToken"
+                    required
+                    placeholder="Token"
+                    type="password"
+                    className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-xs text-slate-200"
+                  />
+                  <input
+                    name="externalAgentId"
+                    placeholder="Agent ID no OpenClaw, ex: main"
+                    className="rounded-lg border border-border-subtle bg-bg-surface px-3 py-2 text-xs text-slate-200"
+                  />
+                  <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <input name="isDefault" type="checkbox" className="accent-brand" />
+                    Usar como padrão
+                  </label>
+                  <Button size="sm" type="submit" loading={testing}>
+                    <Plus size={14} /> Salvar OpenClaw
+                  </Button>
+                </form>
                 {testMsg && <span className="text-xs">{testMsg}</span>}
               </div>
             )}
@@ -223,6 +381,13 @@ export function IntegrationsGrid({
       </Card>
     </div>
   );
+}
+
+async function readApiJson(res: Response) {
+  return res.json().catch(() => ({
+    ok: false,
+    error: `Resposta inválida do servidor (${res.status}).`,
+  }));
 }
 
 function Row({ label, value }: { label: string; value: string }) {

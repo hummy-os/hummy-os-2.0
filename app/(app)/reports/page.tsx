@@ -1,6 +1,6 @@
 import { requirePermission } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
-import { prisma } from "@/lib/prisma";
+import { getReportsForOrg } from "@/lib/db/app";
 import { formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { ReportsClient } from "./reports-client";
@@ -10,11 +10,7 @@ export const metadata = { title: "Relatórios · Hummy OS" };
 
 export default async function ReportsPage() {
   const ctx = await requirePermission("reports:view");
-  const reports = await prisma.report.findMany({
-    where: { organizationId: ctx.organization.id },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
+  const reports = await getReportsForOrg(ctx.organization.id);
 
   return (
     <div>

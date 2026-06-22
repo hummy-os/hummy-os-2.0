@@ -2,6 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   experimental: {
+    outputFileTracingIncludes: {
+      "/*": ["./node_modules/.prisma/client/*.wasm"],
+    },
     serverComponentsExternalPackages: ["bcryptjs", "bullmq", "ioredis"],
   },
   images: {

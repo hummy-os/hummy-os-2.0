@@ -49,6 +49,7 @@ export const sendMessageSchema = z.object({
 
 export const agentChatSchema = z.object({
   message: z.string().trim().min(1, "Mensagem vazia").max(8000),
+  agentId: z.string().optional().nullable(),
   conversationId: z.string().optional().nullable(),
   sessionId: z.string().optional(),
   userId: z.string().optional(),
@@ -92,9 +93,24 @@ export const agentSchema = z.object({
   systemPrompt: z.string().default(""),
   modelProvider: z.string().default("anthropic"),
   modelName: z.string().default("claude-opus-4-8"),
+  openClawConnectionId: z.string().optional().nullable(),
   temperature: z.number().min(0).max(2).default(0.7),
   maxTokens: z.number().int().min(64).max(32000).default(2048),
   status: z.enum(["draft", "active", "inactive", "archived"]).default("active"),
   requiresApprovalForActions: z.boolean().default(true),
   allowedTools: z.array(z.string()).default([]),
+  accessMode: z.enum(["all", "roles", "users"]).default("all"),
+  allowedRoles: z.array(z.string()).default([]),
+  managerRoles: z.array(z.string()).default([]),
+  allowedUserIds: z.array(z.string()).default([]),
+  managerUserIds: z.array(z.string()).default([]),
+});
+
+export const openClawConnectionSchema = z.object({
+  id: z.string().optional().nullable(),
+  name: z.string().min(2, "Informe um nome"),
+  gatewayUrl: z.string().url("URL inválida"),
+  authToken: z.string().optional().nullable(),
+  externalAgentId: z.string().trim().min(1).default("main"),
+  isDefault: z.boolean().default(false),
 });

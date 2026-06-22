@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getLogsPageData } from "@/lib/db/app";
 import { formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,36 +16,8 @@ export default async function LogsPage({
   searchParams: { level?: string; source?: string; page?: string };
 }) {
   const ctx = await requirePermission("logs:view");
-  const page = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
-  const limit = 50;
-  const skip = (page - 1) * limit;
-
-  const whereSystem = {
-    organizationId: ctx.organization.id,
-    level: (searchParams.level as never) || undefined,
-    source: searchParams.source || undefined,
-  };
-
-  const whereAudit = { organizationId: ctx.organization.id };
-
-  const [systemLogs, auditLogs, systemTotal, auditTotal] = await Promise.all([
-    prisma.systemLog.findMany({
-      where: whereSystem,
-      orderBy: { createdAt: "desc" },
-      take: limit,
-      skip,
-      select: { id: true, level: true, message: true, source: true, createdAt: true },
-    }),
-    prisma.auditLog.findMany({
-      where: whereAudit,
-      orderBy: { createdAt: "desc" },
-      take: limit,
-      skip,
-      select: { id: true, action: true, entityType: true, createdAt: true, userId: true, user: { select: { name: true } } },
-    }),
-    prisma.systemLog.count({ where: whereSystem }),
-    prisma.auditLog.count({ where: whereAudit }),
-  ]);
+  const { systemLogs, auditLogs, systemTotal, auditTotal } =
+    await getLogsPageData(ctx.organization.id, searchParams);
 
   return (
     <div>

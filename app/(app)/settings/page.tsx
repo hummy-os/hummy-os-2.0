@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getUsageLimitsForOrg } from "@/lib/db/app";
 import { env } from "@/lib/env";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
@@ -12,9 +12,7 @@ export const metadata = { title: "Configurações · Hummy OS" };
 
 export default async function SettingsPage() {
   const ctx = await requirePermission("settings:view");
-  const usageLimits = await prisma.usageLimit.findMany({
-    where: { organizationId: ctx.organization.id },
-  });
+  const usageLimits = await getUsageLimitsForOrg(ctx.organization.id);
 
   return (
     <div>

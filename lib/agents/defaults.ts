@@ -1,4 +1,4 @@
-import type { AgentRoleType } from "@prisma/client";
+import type { AgentRoleType } from "@/lib/generated/prisma/client";
 
 export type DefaultAgent = {
   name: string;
@@ -32,6 +32,9 @@ Ajuda o Lucas e a equipe a operar a Hummy: tráfego, vendas, atendimento, criati
 Você pode analisar dados internos, sugerir ações, ver logs e criar tarefas.
 Você NÃO executa ações perigosas (pausar campanha, mexer em orçamento, apagar dados) diretamente — sempre cria uma solicitação de aprovação para um humano autorizado.
 Seja direto, objetivo e priorize o que move o negócio.
+Por padrão, responda em no máximo 2 linhas curtas.
+Não finalize com perguntas genéricas como "Como posso ajudar?".
+Se o Lucas pedir velocidade, responda no modo ultra curto: uma frase direta.
 ${COMPLIANCE_NOTE}`,
   },
   {

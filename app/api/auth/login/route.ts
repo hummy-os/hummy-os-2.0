@@ -1,10 +1,10 @@
-import { prisma } from "@/lib/prisma";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession, setSessionCookie } from "@/lib/auth/session";
 import { loginSchema } from "@/lib/validations";
 import { ok, fail, handleError, getClientIp } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
-import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
+import type { Role, User } from "@/lib/generated/prisma/client";
 
 export async function POST(req: Request) {
   try {
@@ -20,10 +20,34 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { email, password } = loginSchema.parse(body);
 
-    const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
-      include: { memberships: true },
-    });
+    type LoginRow = {
+      id: string;
+      name: string;
+      email: string;
+      passwordHash: string | null;
+      status: User["status"];
+      membershipId: string | null;
+      organizationId: string | null;
+      role: Role | null;
+    };
+
+    const rows = (await sql`
+      SELECT
+        u."id",
+        u."name",
+        u."email",
+        u."passwordHash",
+        u."status",
+        m."id" AS "membershipId",
+        m."organizationId" AS "organizationId",
+        m."role" AS "role"
+      FROM "User" u
+      LEFT JOIN "OrganizationMember" m ON m."userId" = u."id"
+      WHERE LOWER(u."email") = ${email.toLowerCase()}
+      ORDER BY m."createdAt" ASC
+    `) as LoginRow[];
+
+    const user = rows[0];
 
     // Resposta genérica para não vazar existência de conta.
     const invalid = () => fail("Credenciais inválidas", 401);
@@ -35,7 +59,8 @@ export async function POST(req: Request) {
     const valid = await verifyPassword(password, user.passwordHash);
     if (!valid) return invalid();
 
-    if (user.memberships.length === 0)
+    const memberships = rows.filter((row) => row.membershipId);
+    if (memberships.length === 0)
       return fail("Usuário sem organização vinculada.", 403);
 
     const token = await createSession({
@@ -45,17 +70,30 @@ export async function POST(req: Request) {
     });
     setSessionCookie(token);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
+    await sql`
+      UPDATE "User"
+      SET "lastLoginAt" = ${new Date()}
+      WHERE "id" = ${user.id}
+    `;
 
-    await createAuditLog({
-      organizationId: user.memberships[0].organizationId,
-      userId: user.id,
-      action: "auth.login",
-      ipAddress: ip,
-    });
+    await sql`
+      INSERT INTO "AuditLog" (
+        "id",
+        "organizationId",
+        "userId",
+        "action",
+        "metadata",
+        "ipAddress"
+      )
+      VALUES (
+        ${crypto.randomUUID()},
+        ${memberships[0].organizationId},
+        ${user.id},
+        ${"auth.login"},
+        ${JSON.stringify({})}::jsonb,
+        ${ip}
+      )
+    `;
 
     return ok({ id: user.id, name: user.name, email: user.email });
   } catch (err) {

@@ -1,5 +1,4 @@
-import type { ReportType } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { ReportType } from "@/lib/generated/prisma/client";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { ok, unauthorized, forbidden, handleError } from "@/lib/http";
@@ -7,6 +6,7 @@ import { chatComplete } from "@/lib/ai/client";
 import { recordAiUsage } from "@/lib/ai/usage";
 import { getDashboardMetrics } from "@/lib/services/dashboard";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 export const dynamic = "force-dynamic";
 
@@ -26,11 +26,13 @@ export async function GET() {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "reports:view")) return forbidden();
-    const reports = await prisma.report.findMany({
-      where: { organizationId: ctx.organization.id },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-    });
+    const reports = await sql`
+      SELECT *
+      FROM "Report"
+      WHERE "organizationId" = ${ctx.organization.id}
+      ORDER BY "createdAt" DESC
+      LIMIT 50
+    `;
     return ok(reports);
   } catch (err) {
     return handleError(err);
@@ -48,9 +50,14 @@ export async function POST(req: Request) {
       ? body.type
       : "daily";
 
-    const analista = await prisma.agent.findFirst({
-      where: { organizationId: ctx.organization.id, roleType: "analista" },
-    });
+    const [analista] = await sql`
+      SELECT *
+      FROM "Agent"
+      WHERE "organizationId" = ${ctx.organization.id}
+        AND "roleType" = 'analista'
+      ORDER BY "createdAt" ASC
+      LIMIT 1
+    `;
     const metrics = await getDashboardMetrics(ctx.organization.id);
 
     const dataSummary = {
@@ -85,16 +92,19 @@ export async function POST(req: Request) {
       outputTokens: result.outputTokens,
     });
 
-    const report = await prisma.report.create({
-      data: {
-        organizationId: ctx.organization.id,
-        type,
-        title: `Relatório ${type} — ${new Date().toLocaleDateString("pt-BR")}`,
-        content: result.content,
-        data: dataSummary as never,
-        createdByAgentId: analista?.id,
-      },
-    });
+    const [report] = await sql`
+      INSERT INTO "Report" (
+        "id", "organizationId", "type", "title", "content", "data",
+        "createdByAgentId"
+      )
+      VALUES (
+        ${crypto.randomUUID()}, ${ctx.organization.id}, ${type},
+        ${`Relatório ${type} - ${new Date().toLocaleDateString("pt-BR")}`},
+        ${result.content}, ${JSON.stringify(dataSummary)}::jsonb,
+        ${analista?.id ?? null}
+      )
+      RETURNING *
+    `;
 
     await createAuditLog({
       organizationId: ctx.organization.id,

@@ -1,9 +1,9 @@
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { runComplianceCheck } from "@/lib/compliance/engine";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 export async function POST(req: Request) {
   try {
@@ -17,17 +17,19 @@ export async function POST(req: Request) {
 
     const result = runComplianceCheck(text);
 
-    const check = await prisma.complianceCheck.create({
-      data: {
-        organizationId: ctx.organization.id,
-        entityType: body.entityType ?? "manual",
-        entityId: body.entityId ?? null,
-        inputText: text,
-        riskLevel: result.riskLevel,
-        issues: result.issues as never,
-        suggestions: result.suggestions as never,
-      },
-    });
+    const [check] = await sql`
+      INSERT INTO "ComplianceCheck" (
+        "id", "organizationId", "entityType", "entityId", "inputText",
+        "riskLevel", "issues", "suggestions"
+      )
+      VALUES (
+        ${crypto.randomUUID()}, ${ctx.organization.id},
+        ${body.entityType ?? "manual"}, ${body.entityId ?? null}, ${text},
+        ${result.riskLevel}, ${JSON.stringify(result.issues)}::jsonb,
+        ${JSON.stringify(result.suggestions)}::jsonb
+      )
+      RETURNING *
+    `;
 
     await createAuditLog({
       organizationId: ctx.organization.id,

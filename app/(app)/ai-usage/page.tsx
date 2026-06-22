@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getAiUsagePageData, toNumber } from "@/lib/db/app";
 import { formatBRL, formatCompact } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatCard } from "@/components/ui/stat-card";
@@ -13,48 +13,8 @@ export const metadata = { title: "Uso de IA · Hummy OS" };
 
 export default async function AiUsagePage() {
   const ctx = await requirePermission("ai_usage:view");
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
-
-  const [todayAgg, monthAgg, byAgent, byModel] = await Promise.all([
-    prisma.aiUsageRecord.aggregate({
-      where: { organizationId: ctx.organization.id, createdAt: { gte: today } },
-      _sum: { totalTokens: true, estimatedCostBrl: true },
-    }),
-    prisma.aiUsageRecord.aggregate({
-      where: {
-        organizationId: ctx.organization.id,
-        createdAt: { gte: monthStart },
-      },
-      _sum: { totalTokens: true, estimatedCostBrl: true, estimatedCostUsd: true },
-    }),
-    prisma.aiUsageRecord.groupBy({
-      by: ["agentId"],
-      where: {
-        organizationId: ctx.organization.id,
-        createdAt: { gte: monthStart },
-      },
-      _sum: { totalTokens: true, estimatedCostBrl: true },
-    }),
-    prisma.aiUsageRecord.groupBy({
-      by: ["model"],
-      where: {
-        organizationId: ctx.organization.id,
-        createdAt: { gte: monthStart },
-      },
-      _sum: { totalTokens: true, estimatedCostBrl: true },
-    }),
-  ]);
-
-  const agents = await prisma.agent.findMany({
-    where: { organizationId: ctx.organization.id },
-    select: { id: true, name: true },
-  });
-  const agentName = (id: string | null) =>
-    agents.find((a) => a.id === id)?.name ?? "Sem agente";
+  const { todayAgg, monthAgg, byAgent, byModel } =
+    await getAiUsagePageData(ctx.organization.id);
 
   return (
     <div>
@@ -65,21 +25,21 @@ export default async function AiUsagePage() {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard
           label="Tokens hoje"
-          value={formatCompact(Number(todayAgg._sum.totalTokens ?? 0))}
+          value={formatCompact(toNumber(todayAgg.totalTokens))}
           icon={<Coins size={18} />}
         />
         <StatCard
           label="Custo hoje"
-          value={formatBRL(Number(todayAgg._sum.estimatedCostBrl ?? 0))}
+          value={formatBRL(toNumber(todayAgg.estimatedCostBrl))}
         />
         <StatCard
           label="Tokens no mês"
-          value={formatCompact(Number(monthAgg._sum.totalTokens ?? 0))}
+          value={formatCompact(toNumber(monthAgg.totalTokens))}
         />
         <StatCard
           label="Custo no mês"
-          value={formatBRL(Number(monthAgg._sum.estimatedCostBrl ?? 0))}
-          hint={`≈ US$ ${Number(monthAgg._sum.estimatedCostUsd ?? 0).toFixed(2)}`}
+          value={formatBRL(toNumber(monthAgg.estimatedCostBrl))}
+          hint={`≈ US$ ${toNumber(monthAgg.estimatedCostUsd).toFixed(2)}`}
           tone="brand"
         />
       </div>
@@ -104,9 +64,9 @@ export default async function AiUsagePage() {
                 <tbody>
                   {byAgent.map((a) => (
                     <TR key={a.agentId ?? "none"}>
-                      <TD>{agentName(a.agentId)}</TD>
-                      <TD>{formatCompact(Number(a._sum.totalTokens ?? 0))}</TD>
-                      <TD>{formatBRL(Number(a._sum.estimatedCostBrl ?? 0))}</TD>
+                      <TD>{a.agentName ?? "Sem agente"}</TD>
+                      <TD>{formatCompact(toNumber(a.totalTokens))}</TD>
+                      <TD>{formatBRL(toNumber(a.estimatedCostBrl))}</TD>
                     </TR>
                   ))}
                 </tbody>
@@ -135,8 +95,8 @@ export default async function AiUsagePage() {
                   {byModel.map((m) => (
                     <TR key={m.model}>
                       <TD className="font-mono text-xs">{m.model}</TD>
-                      <TD>{formatCompact(Number(m._sum.totalTokens ?? 0))}</TD>
-                      <TD>{formatBRL(Number(m._sum.estimatedCostBrl ?? 0))}</TD>
+                      <TD>{formatCompact(toNumber(m.totalTokens))}</TD>
+                      <TD>{formatBRL(toNumber(m.estimatedCostBrl))}</TD>
                     </TR>
                   ))}
                 </tbody>

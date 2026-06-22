@@ -1,10 +1,11 @@
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { agentSchema } from "@/lib/validations";
 import { ok, unauthorized, forbidden, handleError } from "@/lib/http";
 import { slugify } from "@/lib/utils";
 import { createAuditLog } from "@/lib/audit";
+import { listAccessibleAgents } from "@/lib/agents/access";
+import { sql } from "@/lib/db/neon";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +15,7 @@ export async function GET() {
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "agents:view")) return forbidden();
 
-    const agents = await prisma.agent.findMany({
-      where: { organizationId: ctx.organization.id },
-      orderBy: { name: "asc" },
-      select: {
-        id: true, name: true, slug: true, description: true, status: true,
-        modelName: true, roleType: true, avatarUrl: true, createdAt: true, updatedAt: true,
-      },
-    });
+    const agents = await listAccessibleAgents(ctx);
     return ok(agents);
   } catch (err) {
     return handleError(err);
@@ -37,22 +31,26 @@ export async function POST(req: Request) {
     const data = agentSchema.parse(await req.json());
     const slug = slugify(data.name) || `agente-${Date.now()}`;
 
-    const agent = await prisma.agent.create({
-      data: {
-        organizationId: ctx.organization.id,
-        name: data.name,
-        slug,
-        description: data.description,
-        systemPrompt: data.systemPrompt,
-        modelProvider: data.modelProvider,
-        modelName: data.modelName,
-        temperature: data.temperature,
-        maxTokens: data.maxTokens,
-        status: data.status,
-        requiresApprovalForActions: data.requiresApprovalForActions,
-        allowedTools: data.allowedTools,
-      },
-    });
+    const [agent] = await sql`
+      INSERT INTO "Agent" (
+        "id", "organizationId", "name", "slug", "description", "systemPrompt",
+        "modelProvider", "modelName", "openClawConnectionId", "temperature",
+        "maxTokens", "status", "requiresApprovalForActions", "allowedTools",
+        "accessMode", "allowedRoles", "managerRoles", "updatedAt"
+      )
+      VALUES (
+        ${crypto.randomUUID()}, ${ctx.organization.id}, ${data.name}, ${slug},
+        ${data.description ?? null}, ${data.systemPrompt}, ${data.modelProvider},
+        ${data.modelName}, ${data.openClawConnectionId ?? null},
+        ${data.temperature}, ${data.maxTokens}, ${data.status},
+        ${data.requiresApprovalForActions}, ${JSON.stringify(data.allowedTools)}::jsonb,
+        ${data.accessMode}, ${JSON.stringify(data.allowedRoles)}::jsonb,
+        ${JSON.stringify(data.managerRoles)}::jsonb,
+        NOW()
+      )
+      RETURNING *
+    `;
+    await syncAgentUserGrants(agent.id, data.allowedUserIds, data.managerUserIds);
     await createAuditLog({
       organizationId: ctx.organization.id,
       userId: ctx.user.id,
@@ -63,5 +61,30 @@ export async function POST(req: Request) {
     return ok(agent, { status: 201 });
   } catch (err) {
     return handleError(err);
+  }
+}
+
+async function syncAgentUserGrants(
+  agentId: string,
+  allowedUserIds: string[],
+  managerUserIds: string[],
+) {
+  const userIds = Array.from(new Set([...allowedUserIds, ...managerUserIds]));
+  await sql`DELETE FROM "AgentAccessGrant" WHERE "agentId" = ${agentId}`;
+
+  for (const userId of userIds) {
+    await sql`
+      INSERT INTO "AgentAccessGrant" (
+        "id", "agentId", "userId", "canUse", "canManage", "updatedAt"
+      )
+      VALUES (
+        ${crypto.randomUUID()},
+        ${agentId},
+        ${userId},
+        ${allowedUserIds.includes(userId) || managerUserIds.includes(userId)},
+        ${managerUserIds.includes(userId)},
+        NOW()
+      )
+    `;
   }
 }

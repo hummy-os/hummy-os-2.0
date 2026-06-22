@@ -50,9 +50,11 @@ export function ChatApp({
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
   const [agentId, setAgentId] = useState<string>(agents[0]?.id ?? "");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const loadConversations = useCallback(async () => {
     const res = await fetch("/api/conversations?page=1&limit=50");
@@ -83,80 +85,92 @@ export function ChatApp({
   }, [messages, sending]);
 
   async function newConversation() {
+    setError("");
     const res = await fetch("/api/conversations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ agentId: agentId || undefined }),
     });
-    const json = await res.json();
+    const json = await readApiJson(res);
     if (json.ok) {
       await loadConversations();
       setActiveId(json.data.id);
       setMessages([]);
+    } else {
+      setError(json.error ?? "Nao foi possivel criar a conversa.");
     }
   }
 
-  async function send() {
-    const content = input.trim();
+  async function send(overrideContent?: string) {
+    const content = (overrideContent ?? input).trim();
     if (!content || sending) return;
 
-    let convId = activeId;
-    if (!convId) {
-      const res = await fetch("/api/conversations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agentId: agentId || undefined }),
-      });
-      const json = await res.json();
-      if (!json.ok) return;
-      convId = json.data.id;
-      setActiveId(convId);
-      await loadConversations();
-    }
-
-    setInput("");
-    setMessages((m) => [
-      ...m,
-      {
-        id: `tmp-${Date.now()}`,
-        role: "user",
-        content,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
+    setError("");
     setSending(true);
-    abortRef.current = new AbortController();
+    let convId = activeId;
 
     try {
+      if (!convId) {
+        const res = await fetch("/api/conversations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agentId: agentId || undefined }),
+        });
+        const json = await readApiJson(res);
+        if (!json.ok || !json.data?.id) {
+          throw new Error(json.error ?? "Nao foi possivel criar a conversa.");
+        }
+        convId = json.data.id;
+        setActiveId(convId);
+        await loadConversations();
+      }
+
+      if (!overrideContent) setInput("");
+      setMessages((m) => [
+        ...m,
+        {
+          id: `tmp-${Date.now()}`,
+          role: "user",
+          content,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      abortRef.current = new AbortController();
+
       const res = await fetch(`/api/conversations/${convId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content }),
         signal: abortRef.current.signal,
       });
-      const json = await res.json();
+      const json = await readApiJson(res);
       if (json.ok) {
         await loadMessages(convId!);
         await loadConversations();
       } else {
+        const message = json.error ?? "Erro ao responder.";
+        setError(message);
         setMessages((m) => [
           ...m,
           {
             id: `err-${Date.now()}`,
             role: "assistant",
-            content: `⚠️ ${json.error ?? "Erro ao responder."}`,
+            content: `Erro: ${message}`,
             createdAt: new Date().toISOString(),
           },
         ]);
       }
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
+        const message =
+          err instanceof Error ? err.message : "Geracao interrompida ou falhou.";
+        setError(message);
         setMessages((m) => [
           ...m,
           {
             id: `err-${Date.now()}`,
             role: "assistant",
-            content: "⚠️ Geração interrompida ou falhou.",
+            content: `Erro: ${message}`,
             createdAt: new Date().toISOString(),
           },
         ]);
@@ -296,9 +310,15 @@ export function ChatApp({
         </div>
 
         <div className="border-t border-border-subtle p-3">
+          {error && (
+            <div className="mb-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-red-200">
+              {error}
+            </div>
+          )}
           <div className="flex items-end gap-2">
             <Textarea
               value={input}
+              ref={inputRef}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -315,7 +335,7 @@ export function ChatApp({
                 Parar
               </Button>
             ) : (
-              <Button onClick={send} disabled={!input.trim()}>
+              <Button onClick={() => send()} disabled={!input.trim() || sending}>
                 <Send size={16} />
               </Button>
             )}
@@ -324,6 +344,13 @@ export function ChatApp({
       </div>
     </div>
   );
+}
+
+async function readApiJson(res: Response) {
+  return res.json().catch(() => ({
+    ok: false,
+    error: `Resposta invalida do servidor (${res.status}).`,
+  }));
 }
 
 function MessageBubble({ message }: { message: Message }) {

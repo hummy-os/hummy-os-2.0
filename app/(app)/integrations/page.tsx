@@ -1,9 +1,11 @@
 import { requirePermission } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
-import { prisma } from "@/lib/prisma";
+import { getIntegrationsPageData } from "@/lib/db/app";
 import { env } from "@/lib/env";
 import { maskSecret } from "@/lib/crypto";
 import { formatDateTime } from "@/lib/utils";
+import { listOpenClawConnections } from "@/lib/openclaw/connections";
+import { ensureOpenClawSchema } from "@/lib/openclaw/schema";
 import { PageHeader } from "@/components/layout/page-header";
 import { IntegrationsGrid } from "./integrations-grid";
 
@@ -12,20 +14,15 @@ export const metadata = { title: "Integrações · Hummy OS" };
 
 export default async function IntegrationsPage() {
   const ctx = await requirePermission("integrations:view");
-  const [integrations, metaConnection, recentLogs] = await Promise.all([
-    prisma.integration.findMany({
-      where: { organizationId: ctx.organization.id },
-      orderBy: { name: "asc" },
-    }),
-    prisma.metaConnection.findUnique({
-      where: { organizationId: ctx.organization.id },
-    }),
-    prisma.integrationLog.findMany({
-      where: { organizationId: ctx.organization.id },
-      orderBy: { createdAt: "desc" },
-      take: 10,
-    }),
-  ]);
+  await ensureOpenClawSchema();
+  const { integrations, metaConnection, recentLogs } =
+    await getIntegrationsPageData(ctx.organization.id);
+  const openClawConnections = await listOpenClawConnections(
+    ctx.organization.id,
+  ).catch((error) => {
+    console.error("[integrations] openclaw connections failed", error);
+    return [];
+  });
 
   const canManage = hasPermission(ctx.role, "integrations:manage");
 
@@ -51,6 +48,7 @@ export default async function IntegrationsPage() {
           lastCheckedAt:
             integrations.find((i) => i.type === "openclaw")?.lastCheckedAt
               ?.toISOString() ?? null,
+          connections: JSON.parse(JSON.stringify(openClawConnections)),
         }}
         meta={{
           appConfigured: env.meta.configured,

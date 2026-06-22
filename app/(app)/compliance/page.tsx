@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getComplianceChecksForOrg } from "@/lib/db/app";
 import { formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,11 +12,7 @@ export const metadata = { title: "Compliance · Hummy OS" };
 
 export default async function CompliancePage() {
   const ctx = await requirePermission("compliance:view");
-  const checks = await prisma.complianceCheck.findMany({
-    where: { organizationId: ctx.organization.id },
-    orderBy: { createdAt: "desc" },
-    take: 30,
-  });
+  const checks = await getComplianceChecksForOrg(ctx.organization.id);
 
   return (
     <div>

@@ -1,9 +1,9 @@
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { decideApprovalSchema } from "@/lib/validations";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 const TRAFFIC_ACTIONS = ["pause_campaign", "pause_adset", "pause_ad", "update_budget", "activate_entity"];
 
@@ -15,9 +15,13 @@ export async function POST(
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
 
-    const approval = await prisma.approvalRequest.findFirst({
-      where: { id: params.id, organizationId: ctx.organization.id },
-    });
+    const [approval] = await sql`
+      SELECT *
+      FROM "ApprovalRequest"
+      WHERE "id" = ${params.id}
+        AND "organizationId" = ${ctx.organization.id}
+      LIMIT 1
+    `;
     if (!approval) return fail("Aprovação não encontrada", 404);
     if (approval.status !== "pending")
       return fail("Esta solicitação já foi decidida.", 409);
@@ -32,22 +36,20 @@ export async function POST(
       await req.json().catch(() => ({})),
     );
 
-    const updated = await prisma.approvalRequest.update({
-      where: { id: params.id },
-      data: {
-        status: "approved",
-        approvedByUserId: ctx.user.id,
-        reason: reason ?? null,
-      },
-    });
-    await prisma.approvalEvent.create({
-      data: {
-        approvalId: params.id,
-        userId: ctx.user.id,
-        type: "approved",
-        message: reason ?? "Aprovada",
-      },
-    });
+    const [updated] = await sql`
+      UPDATE "ApprovalRequest"
+      SET
+        "status" = 'approved',
+        "approvedByUserId" = ${ctx.user.id},
+        "reason" = ${reason ?? null},
+        "updatedAt" = NOW()
+      WHERE "id" = ${params.id}
+      RETURNING *
+    `;
+    await sql`
+      INSERT INTO "ApprovalEvent" ("id", "approvalId", "userId", "type", "message")
+      VALUES (${crypto.randomUUID()}, ${params.id}, ${ctx.user.id}, 'approved', ${reason ?? "Aprovada"})
+    `;
     await createAuditLog({
       organizationId: ctx.organization.id,
       userId: ctx.user.id,

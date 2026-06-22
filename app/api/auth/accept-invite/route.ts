@@ -1,10 +1,10 @@
-import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/auth/password";
 import { createSession, SESSION_COOKIE } from "@/lib/auth/session";
 import { acceptInviteSchema } from "@/lib/validations";
-import { hashToken } from "@/lib/crypto";
+import { generateToken, hashToken } from "@/lib/crypto";
 import { ok, fail, handleError, getClientIp } from "@/lib/http";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 export async function POST(req: Request) {
   try {
@@ -12,56 +12,99 @@ export async function POST(req: Request) {
       await req.json(),
     );
 
-    const invite = await prisma.invite.findUnique({
-      where: { tokenHash: hashToken(token) },
-    });
+    const [invite] = await sql`
+      SELECT *
+      FROM "Invite"
+      WHERE "tokenHash" = ${hashToken(token)}
+      LIMIT 1
+    `;
 
     if (!invite || invite.status !== "pending")
       return fail("Convite inválido ou já utilizado.", 400);
     if (invite.expiresAt < new Date()) {
-      await prisma.invite.update({
-        where: { id: invite.id },
-        data: { status: "expired" },
-      });
+      await sql`
+        UPDATE "Invite"
+        SET "status" = 'expired'::"InviteStatus", "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${invite.id}
+      `;
       return fail("Convite expirado. Solicite um novo.", 400);
     }
 
     const passwordHash = await hashPassword(password);
 
-    const user = await prisma.$transaction(async (tx) => {
-      const u = await tx.user.upsert({
-        where: { email: invite.email },
-        update: { name, passwordHash, status: "active" },
-        create: {
-          email: invite.email,
-          name,
-          passwordHash,
-          status: "active",
-        },
-      });
+    const existingRows = await sql`
+      SELECT "id"
+      FROM "User"
+      WHERE "email" = ${invite.email}
+      LIMIT 1
+    `;
+    const existingUser = existingRows[0];
+    const userId = existingUser?.id ?? generateToken(16);
 
-      await tx.organizationMember.upsert({
-        where: {
-          userId_organizationId: {
-            userId: u.id,
-            organizationId: invite.organizationId,
-          },
-        },
-        update: { role: invite.role },
-        create: {
-          userId: u.id,
-          organizationId: invite.organizationId,
-          role: invite.role,
-        },
-      });
+    if (existingUser) {
+      await sql`
+          UPDATE "User"
+          SET
+            "name" = ${name},
+            "passwordHash" = ${passwordHash},
+            "status" = 'active'::"UserStatus",
+            "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "id" = ${userId}
+        `;
+    } else {
+      await sql`
+          INSERT INTO "User" (
+            "id",
+            "email",
+            "name",
+            "passwordHash",
+            "status",
+            "createdAt",
+            "updatedAt"
+          )
+          VALUES (
+            ${userId},
+            ${invite.email},
+            ${name},
+            ${passwordHash},
+            'active'::"UserStatus",
+            CURRENT_TIMESTAMP,
+            CURRENT_TIMESTAMP
+          )
+        `;
+    }
 
-      await tx.invite.update({
-        where: { id: invite.id },
-        data: { status: "accepted", acceptedAt: new Date() },
-      });
+    await sql`
+        INSERT INTO "OrganizationMember" (
+          "id",
+          "userId",
+          "organizationId",
+          "role",
+          "createdAt",
+          "updatedAt"
+        )
+        VALUES (
+          ${generateToken(16)},
+          ${userId},
+          ${invite.organizationId},
+          ${invite.role}::"Role",
+          CURRENT_TIMESTAMP,
+          CURRENT_TIMESTAMP
+        )
+        ON CONFLICT ("userId", "organizationId")
+        DO UPDATE SET "role" = EXCLUDED."role", "updatedAt" = CURRENT_TIMESTAMP
+      `;
 
-      return u;
-    });
+    await sql`
+        UPDATE "Invite"
+        SET
+          "status" = 'accepted'::"InviteStatus",
+          "acceptedAt" = CURRENT_TIMESTAMP,
+          "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${invite.id}
+      `;
+
+    const user = { id: userId, name };
 
     const sessionToken = await createSession({
       userId: user.id,

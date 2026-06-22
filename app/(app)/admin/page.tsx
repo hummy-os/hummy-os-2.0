@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getAdminPageData } from "@/lib/db/app";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,25 +12,8 @@ export const metadata = { title: "Admin · Hummy OS" };
 export default async function AdminPage() {
   const ctx = await requirePermission("admin:access");
 
-  const [users, agents, pendingApprovals, auditCount, recentAudit] =
-    await Promise.all([
-      prisma.organizationMember.count({
-        where: { organizationId: ctx.organization.id },
-      }),
-      prisma.agent.count({ where: { organizationId: ctx.organization.id } }),
-      prisma.approvalRequest.count({
-        where: { organizationId: ctx.organization.id, status: "pending" },
-      }),
-      prisma.auditLog.count({
-        where: { organizationId: ctx.organization.id },
-      }),
-      prisma.auditLog.findMany({
-        where: { organizationId: ctx.organization.id },
-        orderBy: { createdAt: "desc" },
-        take: 12,
-        include: { user: { select: { name: true } } },
-      }),
-    ]);
+  const { users, agents, pendingApprovals, auditCount, recentAudit } =
+    await getAdminPageData(ctx.organization.id);
 
   return (
     <div>

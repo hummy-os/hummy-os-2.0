@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/context";
 import { env } from "@/lib/env";
 
-const MAX_TEXT_LENGTH = 1800;
+const MAX_TEXT_LENGTH = 420;
 
 function cleanTextForSpeech(text: string) {
   return text
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     }
 
     const response = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${env.elevenLabs.voiceId}/stream?output_format=mp3_44100_128`,
+      `https://api.elevenlabs.io/v1/text-to-speech/${env.elevenLabs.voiceId}/stream?output_format=mp3_22050_32`,
       {
         method: "POST",
         headers: {
@@ -48,12 +48,12 @@ export async function POST(req: Request) {
         },
         body: JSON.stringify({
           text: cleanText,
-          model_id: "eleven_multilingual_v2",
+          model_id: "eleven_turbo_v2_5",
           voice_settings: {
             stability: 0.62,
             similarity_boost: 0.78,
-            style: 0.25,
-            use_speaker_boost: true,
+            style: 0.1,
+            use_speaker_boost: false,
           },
         }),
       },

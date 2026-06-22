@@ -1,8 +1,8 @@
-import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 /**
  * Decide sobre uma recomendação da IA.
@@ -17,29 +17,35 @@ export async function POST(
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "recommendations:view")) return forbidden();
 
-    const rec = await prisma.aiRecommendation.findFirst({
-      where: { id: params.id, organizationId: ctx.organization.id },
-    });
+    const [rec] = await sql`
+      SELECT *
+      FROM "AiRecommendation"
+      WHERE "id" = ${params.id}
+        AND "organizationId" = ${ctx.organization.id}
+      LIMIT 1
+    `;
     if (!rec) return fail("Recomendação não encontrada", 404);
 
     const { action } = await req.json();
 
     if (action === "convert_to_task") {
-      const task = await prisma.task.create({
-        data: {
-          organizationId: ctx.organization.id,
-          title: rec.title,
-          description: rec.description,
-          priority: rec.severity === "critical" ? "urgent" : "high",
-          createdByUserId: ctx.user.id,
-          relatedEntityType: "ai_recommendation",
-          relatedEntityId: rec.id,
-        },
-      });
-      await prisma.aiRecommendation.update({
-        where: { id: rec.id },
-        data: { status: "converted_to_task" },
-      });
+      const [task] = await sql`
+        INSERT INTO "Task" (
+          "id", "organizationId", "title", "description", "priority",
+          "createdByUserId", "relatedEntityType", "relatedEntityId", "updatedAt"
+        )
+        VALUES (
+          ${crypto.randomUUID()}, ${ctx.organization.id}, ${rec.title},
+          ${rec.description}, ${rec.severity === "critical" ? "urgent" : "high"},
+          ${ctx.user.id}, 'ai_recommendation', ${rec.id}, NOW()
+        )
+        RETURNING *
+      `;
+      await sql`
+        UPDATE "AiRecommendation"
+        SET "status" = 'converted_to_task', "updatedAt" = NOW()
+        WHERE "id" = ${rec.id}
+      `;
       await createAuditLog({
         organizationId: ctx.organization.id,
         userId: ctx.user.id,
@@ -51,10 +57,12 @@ export async function POST(
     }
 
     const status = action === "approve" ? "approved" : "rejected";
-    const updated = await prisma.aiRecommendation.update({
-      where: { id: rec.id },
-      data: { status },
-    });
+    const [updated] = await sql`
+      UPDATE "AiRecommendation"
+      SET "status" = ${status}, "updatedAt" = NOW()
+      WHERE "id" = ${rec.id}
+      RETURNING *
+    `;
     await createAuditLog({
       organizationId: ctx.organization.id,
       userId: ctx.user.id,

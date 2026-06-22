@@ -1,5 +1,5 @@
 import { requirePermission } from "@/lib/auth/context";
-import { prisma } from "@/lib/prisma";
+import { getLeadsForOrg } from "@/lib/db/app";
 import { formatDateTime } from "@/lib/utils";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,20 +15,7 @@ const STATUSES = ["new", "contacted", "hot", "cold", "won", "lost"];
 
 export default async function LeadsPage() {
   const ctx = await requirePermission("leads:view");
-  const leads = await prisma.lead.findMany({
-    where: { organizationId: ctx.organization.id },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      phone: true,
-      status: true,
-      createdAt: true,
-      assignedTo: { select: { name: true } },
-    },
-  });
+  const leads = await getLeadsForOrg(ctx.organization.id);
 
   const counts = STATUSES.map((s) => ({
     status: s,

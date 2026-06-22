@@ -1,15 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, Mic, MicOff, Power, Volume2 } from "lucide-react";
+import { Mic, MicOff, Power, Volume2 } from "lucide-react";
 
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +10,10 @@ type VoiceJarvisButtonProps = {
   userId?: string;
   companyId?: string;
   sessionId?: string;
+  onConversationUpdated?: (conversationId: string | null) => void;
 };
+
+type JarvisVisualMode = "idle" | "listening" | "thinking" | "speaking";
 
 type SpeechRecognitionAlternativeLike = {
   transcript?: string;
@@ -26,6 +22,7 @@ type SpeechRecognitionAlternativeLike = {
 
 type SpeechRecognitionResultLike = {
   readonly [index: number]: SpeechRecognitionAlternativeLike | undefined;
+  length?: number;
   isFinal?: boolean;
 };
 
@@ -66,18 +63,30 @@ declare global {
   }
 }
 
-const WAKE_WORDS = ["jarvis", "jervis"];
+const WAKE_WORDS = [
+  "jarvis",
+  "jarbas",
+  "jervis",
+  "javis",
+  "jarves",
+  "jarvi",
+  "jairvis",
+];
 const WAKE_STATUS = 'Aguardando "Jarvis"';
 const READY_STATUS = "Pronto para nova pergunta por alguns segundos.";
-const FOLLOW_UP_TIMEOUT_MS = 12_000;
+const WAKE_ACKNOWLEDGEMENT = "Sim, sir?";
+const FOLLOW_UP_TIMEOUT_MS = 8_000;
 const CLAP_COMMAND_WINDOW_MS = 7_000;
-const CLAP_COOLDOWN_MS = 900;
-const CLAP_MIN_PEAK = 0.72;
-const CLAP_MIN_RMS = 0.16;
-const MIN_COMMAND_CHARS = 6;
-const MIN_COMMAND_WORDS = 2;
-const WAKE_MUSIC_WATCH_URL =
-  "https://www.youtube.com/watch?v=wjZMcWaniA4&list=PLR5Cmjo90BNguiSb2wDShPdKoa-Xiw5x1&index=9";
+const CLAP_COOLDOWN_MS = 650;
+const CLAP_MIN_PEAK = 0.62;
+const CLAP_MIN_RMS = 0.1;
+const CLAP_TRANSIENT_GAIN = 1.8;
+const MIN_COMMAND_CHARS = 4;
+const MIN_COMMAND_WORDS = 1;
+const MIN_SPEECH_CONFIDENCE = 0.28;
+const DUPLICATE_TRANSCRIPT_WINDOW_MS = 700;
+const RECOGNITION_RESTART_DELAY_MS = 80;
+const VOICE_PLAYBACK_RATE = 0.85;
 const WAKE_MUSIC_EMBED_URL =
   "https://www.youtube.com/embed/wjZMcWaniA4?autoplay=1&playsinline=1&rel=0&list=PLR5Cmjo90BNguiSb2wDShPdKoa-Xiw5x1&index=9";
 
@@ -160,18 +169,49 @@ function normalizeSpeech(text: string) {
     .trim();
 }
 
-function extractCommandAfterWakeWord(transcript: string) {
-  const normalizedWords = normalizeSpeech(transcript).split(" ");
-  const wakeIndex = normalizedWords.findIndex((word) =>
-    WAKE_WORDS.includes(word),
+function getEditDistance(a: string, b: string) {
+  const previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+
+  for (let row = 1; row <= a.length; row += 1) {
+    let diagonal = previous[0];
+    previous[0] = row;
+
+    for (let col = 1; col <= b.length; col += 1) {
+      const above = previous[col] ?? 0;
+      const cost = a[row - 1] === b[col - 1] ? 0 : 1;
+      previous[col] = Math.min(
+        previous[col] + 1,
+        previous[col - 1] + 1,
+        diagonal + cost,
+      );
+      diagonal = above;
+    }
+  }
+
+  return previous[b.length] ?? Math.max(a.length, b.length);
+}
+
+function isWakeWordLike(word: string) {
+  if (WAKE_WORDS.includes(word)) return true;
+  if (word.length < 4 || word.length > 7) return false;
+
+  return ["jarvis", "jarbas", "jervis", "javis"].some(
+    (candidate) => getEditDistance(word, candidate) <= 1,
   );
+}
+
+function extractCommandAfterWakeWord(transcript: string) {
+  const rawWords = transcript.trim().split(/\s+/);
+  const normalizedWords = rawWords.map(normalizeSpeech);
+  const wakeIndex = normalizedWords.findIndex(isWakeWordLike);
 
   if (wakeIndex === -1) return null;
 
-  const directMatch = transcript.match(/\b(?:jarvis|jervis)\b[\s,.:;-]?(.*)$/i);
-  if (directMatch) return directMatch[1]?.trim() ?? "";
-
-  return normalizedWords.slice(wakeIndex + 1).join(" ").trim();
+  return rawWords
+    .slice(wakeIndex + 1)
+    .join(" ")
+    .replace(/^[\s,.:;-]+/, "")
+    .trim();
 }
 
 function matchesCommand(command: string, commands: string[]) {
@@ -184,8 +224,8 @@ function isLikelyNoise(transcript: string) {
   const normalized = normalizeSpeech(transcript);
   if (!normalized) return true;
   if (NOISE_ONLY_PHRASES.has(normalized)) return true;
-  if (WAKE_WORDS.includes(normalized)) return false;
-  if (normalized.includes("jarvis") || normalized.includes("jervis")) {
+  if (isWakeWordLike(normalized)) return false;
+  if (normalized.split(" ").some(isWakeWordLike)) {
     return false;
   }
 
@@ -197,26 +237,47 @@ function isLikelyNoise(transcript: string) {
   );
 }
 
-function getFinalSpeech(event: SpeechRecognitionEventLike) {
+function getBestAlternative(result: SpeechRecognitionResultLike) {
+  const alternatives = result.length ?? 1;
+  let best: SpeechRecognitionAlternativeLike | undefined;
+
+  for (let index = 0; index < alternatives; index += 1) {
+    const candidate = result[index];
+    if (!candidate?.transcript?.trim()) continue;
+    if (!best || (candidate.confidence ?? 0) > (best.confidence ?? 0)) {
+      best = candidate;
+    }
+  }
+
+  return best;
+}
+
+function getRecognizedSpeech(event: SpeechRecognitionEventLike) {
   const results = event.results;
-  if (!results?.length) return { transcript: "", confidence: undefined };
+  if (!results?.length) {
+    return { transcript: "", confidence: undefined, isFinal: false };
+  }
 
   const start = event.resultIndex ?? results.length - 1;
   const chunks: string[] = [];
   let confidence: number | undefined;
+  let isFinal = true;
 
   for (let index = start; index < results.length; index += 1) {
     const result = results[index];
-    if (!result || result.isFinal === false) continue;
+    if (!result) continue;
 
-    const transcript = result[0]?.transcript?.trim();
-    if (typeof result[0]?.confidence === "number") {
-      confidence = result[0]?.confidence;
+    if (result.isFinal === false) isFinal = false;
+
+    const alternative = getBestAlternative(result);
+    const transcript = alternative?.transcript?.trim();
+    if (typeof alternative?.confidence === "number") {
+      confidence = Math.max(confidence ?? 0, alternative.confidence);
     }
     if (transcript) chunks.push(transcript);
   }
 
-  return { transcript: chunks.join(" ").trim(), confidence };
+  return { transcript: chunks.join(" ").trim(), confidence, isFinal };
 }
 
 function isRecentClap(timestamp: number) {
@@ -227,9 +288,10 @@ export function VoiceJarvisButton({
   userId,
   companyId,
   sessionId = "dashboard-voice",
+  onConversationUpdated,
 }: VoiceJarvisButtonProps) {
   const [supported, setSupported] = useState<boolean | null>(null);
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [listening, setListening] = useState(false);
   const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -240,11 +302,15 @@ export function VoiceJarvisButton({
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [musicUrl, setMusicUrl] = useState("");
   const [clapReady, setClapReady] = useState(false);
+  const [awaitingCommand, setAwaitingCommand] = useState(false);
+  const [visualLevel, setVisualLevel] = useState(0);
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const audioDoneRef = useRef<(() => void) | null>(null);
+  const speechAudioContextRef = useRef<AudioContext | null>(null);
+  const speechAnimationRef = useRef<number | null>(null);
   const clapAudioContextRef = useRef<AudioContext | null>(null);
   const clapStreamRef = useRef<MediaStream | null>(null);
   const clapAnimationRef = useRef<number | null>(null);
@@ -262,9 +328,7 @@ export function VoiceJarvisButton({
   const lastClapDetectedAtRef = useRef(0);
   const musicUrlRef = useRef("");
   const previousClapRmsRef = useRef(0);
-  const sendToJarvisRef = useRef<(message: string) => Promise<void>>(
-    async () => undefined,
-  );
+  const visualLevelRef = useRef(0);
   const processTranscriptRef = useRef<
     (transcript: string, confidence?: number) => Promise<void>
   >(async () => undefined);
@@ -280,7 +344,6 @@ export function VoiceJarvisButton({
   }, [musicUrl]);
 
   useEffect(() => {
-    sendToJarvisRef.current = sendToJarvis;
     processTranscriptRef.current = processTranscript;
   });
 
@@ -323,16 +386,19 @@ export function VoiceJarvisButton({
   const closeConversationWindow = useCallback(() => {
     clearFollowUpTimer();
     awaitingCommandRef.current = false;
+    setAwaitingCommand(false);
     setStatusText(WAKE_STATUS);
   }, [clearFollowUpTimer]);
 
   const openConversationWindow = useCallback(() => {
     clearFollowUpTimer();
     awaitingCommandRef.current = true;
+    setAwaitingCommand(true);
     setStatusText(READY_STATUS);
 
     followUpTimerRef.current = setTimeout(() => {
       awaitingCommandRef.current = false;
+      setAwaitingCommand(false);
       setStatusText(WAKE_STATUS);
     }, FOLLOW_UP_TIMEOUT_MS);
   }, [clearFollowUpTimer]);
@@ -388,12 +454,22 @@ export function VoiceJarvisButton({
         audioUrlRef.current = null;
       }
 
+      if (speechAnimationRef.current !== null) {
+        cancelAnimationFrame(speechAnimationRef.current);
+        speechAnimationRef.current = null;
+      }
+
+      void speechAudioContextRef.current?.close().catch(() => undefined);
+      speechAudioContextRef.current = null;
+
       const finishAudio = audioDoneRef.current;
       audioDoneRef.current = null;
       finishAudio?.();
 
       speakingRef.current = false;
       setSpeaking(false);
+      setVisualLevel(0);
+      visualLevelRef.current = 0;
 
       if (restart && enabledRef.current) startRecognition();
     },
@@ -419,6 +495,8 @@ export function VoiceJarvisButton({
     void clapAudioContextRef.current?.close().catch(() => undefined);
     clapAudioContextRef.current = null;
     previousClapRmsRef.current = 0;
+    visualLevelRef.current = 0;
+    setVisualLevel(0);
     setClapReady(false);
   }, [clearClapTimer]);
 
@@ -432,7 +510,7 @@ export function VoiceJarvisButton({
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          autoGainControl: false,
+          autoGainControl: true,
           echoCancellation: true,
           noiseSuppression: true,
         },
@@ -460,7 +538,12 @@ export function VoiceJarvisButton({
 
         const rms = Math.sqrt(total / data.length);
         const now = Date.now();
-        const isSharpTransient = rms > previousClapRmsRef.current * 2.4;
+        const isSharpTransient =
+          rms > previousClapRmsRef.current * CLAP_TRANSIENT_GAIN;
+        const nextVisualLevel = Math.min(1, Math.max(0, rms * 9 + peak * 0.35));
+        visualLevelRef.current =
+          visualLevelRef.current * 0.72 + nextVisualLevel * 0.28;
+        setVisualLevel(visualLevelRef.current);
 
         if (
           enabledRef.current &&
@@ -498,8 +581,8 @@ export function VoiceJarvisButton({
     const recognition = new SpeechRecognition();
     recognition.lang = "pt-BR";
     recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 3;
 
     recognition.onstart = () => {
       setError("");
@@ -513,7 +596,10 @@ export function VoiceJarvisButton({
       setListening(false);
 
       if (enabledRef.current && !loadingRef.current && !speakingRef.current) {
-        restartTimerRef.current = setTimeout(startRecognition, 350);
+        restartTimerRef.current = setTimeout(
+          startRecognition,
+          RECOGNITION_RESTART_DELAY_MS,
+        );
       }
     };
 
@@ -525,7 +611,7 @@ export function VoiceJarvisButton({
         enabledRef.current = false;
         setEnabled(false);
         setError(
-          "Permita o microfone no navegador para usar o Jarvis sempre ativo.",
+          "Permita o microfone no navegador para usar o Jarvis por voz.",
         );
         return;
       }
@@ -536,8 +622,18 @@ export function VoiceJarvisButton({
     };
 
     recognition.onresult = async (event) => {
-      const { transcript, confidence } = getFinalSpeech(event);
+      const { transcript, confidence, isFinal } = getRecognizedSpeech(event);
       if (!transcript) return;
+
+      if (!isFinal) {
+        const commandAfterWakeWord = extractCommandAfterWakeWord(transcript);
+        if (commandAfterWakeWord !== null && !awaitingCommandRef.current) {
+          setError("");
+          setStatusText("Jarvis chamado. Pode falar.");
+          openConversationWindow();
+        }
+        return;
+      }
 
       await processTranscriptRef.current(transcript, confidence);
     };
@@ -557,6 +653,7 @@ export function VoiceJarvisButton({
     clearClapTimer,
     clearFollowUpTimer,
     clearRestartTimer,
+    openConversationWindow,
     startRecognition,
     stopClapDetection,
     stopAudioPlayback,
@@ -595,7 +692,7 @@ export function VoiceJarvisButton({
 
     if (
       normalizedTranscript === lastTranscriptRef.current &&
-      now - lastTranscriptAtRef.current < 2500
+      now - lastTranscriptAtRef.current < DUPLICATE_TRANSCRIPT_WINDOW_MS
     ) {
       return;
     }
@@ -603,7 +700,11 @@ export function VoiceJarvisButton({
     lastTranscriptRef.current = normalizedTranscript;
     lastTranscriptAtRef.current = now;
 
-    if (typeof confidence === "number" && confidence > 0 && confidence < 0.45) {
+    if (
+      typeof confidence === "number" &&
+      confidence > 0 &&
+      confidence < MIN_SPEECH_CONFIDENCE
+    ) {
       return;
     }
 
@@ -638,7 +739,7 @@ export function VoiceJarvisButton({
     }
 
     const commandAfterWakeWord = extractCommandAfterWakeWord(transcript);
-    const inConversation = awaitingCommandRef.current;
+    const inConversation = awaitingCommandRef.current || enabledRef.current;
 
     if (commandAfterWakeWord === null && !inConversation) return;
 
@@ -666,20 +767,17 @@ export function VoiceJarvisButton({
     }
 
     if (commandAfterWakeWord === "") {
-      setStatusText("Jarvis chamado. Aguardando comando.");
-      await speak("Pode falar.");
+      setStatusText("Pode falar.");
       openConversationWindow();
-      startRecognition();
+      await speak(WAKE_ACKNOWLEDGEMENT);
       return;
     }
 
     if (isLikelyNoise(commandText)) return;
 
+    await sendToJarvis(commandText);
     clearFollowUpTimer();
-    loadingRef.current = true;
-    stopRecognition();
-    setStatusText("Jarvis pensando...");
-    await sendToJarvisRef.current(commandText);
+    return;
   }
 
   async function shutdownJarvisByVoice() {
@@ -724,6 +822,7 @@ export function VoiceJarvisButton({
       setConversationId(json.data?.conversationId ?? null);
       setLastAnswer(answer);
       setStatusText("Jarvis respondendo...");
+      onConversationUpdated?.(json.data?.conversationId ?? null);
       await speak(answer);
     } catch (err) {
       const message =
@@ -739,6 +838,46 @@ export function VoiceJarvisButton({
         openConversationWindow();
         startRecognition();
       }
+    }
+  }
+
+  function startSpeechAudioAnalysis(audio: HTMLAudioElement) {
+    try {
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+
+      const audioContext = new AudioContextClass();
+      const source = audioContext.createMediaElementSource(audio);
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 1024;
+      const data = new Uint8Array(analyser.fftSize);
+      source.connect(analyser);
+      analyser.connect(audioContext.destination);
+      speechAudioContextRef.current = audioContext;
+
+      const analyze = () => {
+        analyser.getByteTimeDomainData(data);
+        let total = 0;
+        let peak = 0;
+
+        for (let index = 0; index < data.length; index += 1) {
+          const value = Math.abs((data[index] - 128) / 128);
+          peak = Math.max(peak, value);
+          total += value * value;
+        }
+
+        const rms = Math.sqrt(total / data.length);
+        const nextVisualLevel = Math.min(1, Math.max(0, rms * 7 + peak * 0.45));
+        visualLevelRef.current =
+          visualLevelRef.current * 0.65 + nextVisualLevel * 0.35;
+        setVisualLevel(visualLevelRef.current);
+        speechAnimationRef.current = requestAnimationFrame(analyze);
+      };
+
+      analyze();
+    } catch {
+      setVisualLevel(0.55);
     }
   }
 
@@ -766,9 +905,11 @@ export function VoiceJarvisButton({
       const blob = await response.blob();
       const audioUrl = URL.createObjectURL(blob);
       const audio = new Audio(audioUrl);
+      audio.playbackRate = VOICE_PLAYBACK_RATE;
 
       audioUrlRef.current = audioUrl;
       audioRef.current = audio;
+      startSpeechAudioAnalysis(audio);
 
       await new Promise<void>((resolve, reject) => {
         audioDoneRef.current = resolve;
@@ -778,9 +919,13 @@ export function VoiceJarvisButton({
       });
     } catch (err) {
       console.error("Erro ao tocar voz ElevenLabs:", err);
-      setError(
-        err instanceof Error ? err.message : "Erro ao tocar voz ElevenLabs.",
-      );
+      const fallbackSpoken = await speakWithBrowserVoice(text);
+
+      if (!fallbackSpoken) {
+        setError(
+          err instanceof Error ? err.message : "Erro ao tocar voz ElevenLabs.",
+        );
+      }
     } finally {
       stopAudioPlayback(false);
 
@@ -788,8 +933,41 @@ export function VoiceJarvisButton({
     }
   }
 
+  async function speakWithBrowserVoice(text: string) {
+    if (!("speechSynthesis" in window)) return false;
+
+    try {
+      window.speechSynthesis.cancel();
+
+      await new Promise<void>((resolve, reject) => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "pt-BR";
+        utterance.rate = VOICE_PLAYBACK_RATE;
+        utterance.onend = () => resolve();
+        utterance.onerror = () => reject(new Error("Erro ao tocar voz nativa."));
+        window.speechSynthesis.speak(utterance);
+      });
+
+      return true;
+    } catch (error) {
+      console.error("Erro ao tocar voz nativa:", error);
+      return false;
+    }
+  }
+
   function stopSpeaking(restart = true) {
     stopAudioPlayback(restart);
+  }
+
+  function stopJarvis() {
+    enabledRef.current = false;
+    setEnabled(false);
+    closeConversationWindow();
+    stopRecognition(true);
+    stopSpeaking(false);
+    stopClapDetection();
+    stopWakeMusic();
+    setStatusText("Microfone desligado");
   }
 
   function toggleJarvis() {
@@ -798,148 +976,238 @@ export function VoiceJarvisButton({
     enabledRef.current = nextEnabled;
     setEnabled(nextEnabled);
     setError("");
-    awaitingCommandRef.current = false;
 
-      if (nextEnabled) {
-      setStatusText(awaitingCommandRef.current ? READY_STATUS : WAKE_STATUS);
+    if (nextEnabled) {
+      openConversationWindow();
+      setStatusText("Escutando...");
       startRecognition();
       void startClapDetection();
     } else {
-      stopRecognition(true);
-      stopSpeaking(false);
-      stopClapDetection();
-      stopWakeMusic();
-      setStatusText("Jarvis desligado");
+      awaitingCommandRef.current = false;
+      setAwaitingCommand(false);
+      stopJarvis();
     }
   }
 
   if (supported === false) {
     return (
-      <Card className="border-warning/30 bg-warning/5">
-        <CardHeader>
-          <CardTitle>Jarvis por voz indisponivel</CardTitle>
-          <CardDescription>
-            Use Chrome ou Edge no desktop para liberar comandos de voz.
-          </CardDescription>
-        </CardHeader>
-      </Card>
+      <div className="flex min-h-screen items-center justify-center bg-[#030712] p-6 text-center">
+        <div className="max-w-sm rounded-lg border border-cyan-400/20 bg-white/[0.03] p-6 text-sm text-slate-300">
+          Jarvis por voz indisponivel. Use Chrome ou Edge no desktop para liberar comandos de voz.
+        </div>
+      </div>
     );
   }
 
-  const active = enabled && (listening || loading || speaking);
+  const visualMode: JarvisVisualMode = speaking
+    ? "speaking"
+    : loading
+      ? "thinking"
+      : enabled && listening
+        ? "listening"
+        : "idle";
+  const statusLabel = error
+    ? error
+    : !enabled
+      ? "Microfone desligado"
+      : speaking
+        ? "Respondendo..."
+        : loading
+          ? "Pensando..."
+          : listening || awaitingCommand
+            ? "Escutando..."
+            : statusText;
 
   return (
-    <Card className="overflow-hidden border-brand/25">
-      <CardHeader className="flex-row items-start justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3">
+    <div className="relative flex min-h-screen overflow-hidden bg-[#030712] text-slate-100">
+      <div className="pointer-events-none absolute inset-0 opacity-80">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.16),transparent_34%),radial-gradient(circle_at_20%_20%,rgba(168,85,247,0.12),transparent_30%),radial-gradient(circle_at_78%_72%,rgba(59,130,246,0.12),transparent_28%)]" />
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(148,163,184,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,0.04)_1px,transparent_1px)] bg-[size:48px_48px]" />
+      </div>
+
+      <div className="relative z-10 flex min-h-screen w-full flex-col items-center justify-between px-4 py-6 sm:px-8">
+        <div className="flex w-full items-center justify-end gap-3">
           <div
             className={cn(
-              "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border",
-              active
-                ? "border-brand/30 bg-brand/10 text-brand-400"
-                : "border-border-subtle bg-bg-elevated text-slate-400",
+              "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+              enabled
+                ? "border-cyan-300/30 bg-cyan-300/10 text-cyan-100"
+                : "border-white/10 bg-white/[0.03] text-slate-400",
             )}
           >
-            {enabled ? <Mic size={18} /> : <MicOff size={18} />}
-          </div>
-          <div className="min-w-0">
-            <CardTitle>Jarvis sempre ativo</CardTitle>
-            <CardDescription>{error || statusText}</CardDescription>
+            {enabled ? <Mic size={14} /> : <MicOff size={14} />}
+            {enabled ? "Escuta ativa" : "Privado"}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {lastAnswer && (
+
+        <div className="flex w-full flex-1 flex-col items-center justify-center gap-8 py-8">
+          <JarvisOrb mode={visualMode} level={visualLevel} />
+
+          <div className="min-h-12 text-center">
+            <p className="text-sm font-medium uppercase tracking-[0.24em] text-cyan-100/90">
+              {statusLabel}
+            </p>
+            {clapReady && (
+              <p className="mt-2 text-xs text-cyan-200/60">
+                Palma identificada.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <Button
               type="button"
-              variant="ghost"
-              size="icon"
-              title="Parar audio"
-              onClick={() => stopSpeaking()}
+              variant={enabled ? "secondary" : "primary"}
+              onClick={toggleJarvis}
+              disabled={supported !== true}
+              className="min-w-36"
             >
-              <Volume2 size={16} />
+              <Power size={16} />
+              {enabled ? "Parar" : "Iniciar Jarvis"}
             </Button>
-          )}
-          <Button
-            type="button"
-            variant={enabled ? "secondary" : "primary"}
-            onClick={toggleJarvis}
-            disabled={supported !== true}
-          >
-            <Power size={16} />
-            {enabled ? "Desligar mic" : "Ligar mic"}
-          </Button>
+
+            {speaking && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => stopSpeaking()}
+              >
+                <Volume2 size={16} />
+                Silenciar
+              </Button>
+            )}
+          </div>
         </div>
-      </CardHeader>
-      {(lastText || lastAnswer || error || musicUrl) && (
-        <CardContent className="space-y-3">
-          {clapReady && !musicUrl && (
-            <div className="rounded-lg border border-brand/25 bg-brand/10 px-3 py-2 text-xs text-brand-300">
-              Palma identificada. Fale o comando da musica agora.
-            </div>
-          )}
 
-          {(lastText || lastAnswer || error) && (
-            <div className="grid gap-3 md:grid-cols-2">
-              {lastText && (
-                <div className="rounded-lg border border-border-subtle bg-bg-base p-3">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                    Ultimo comando
-                  </p>
-                  <p className="mt-1 text-sm text-slate-200">{lastText}</p>
-                </div>
-              )}
-              {(lastAnswer || error) && (
-                <div className="rounded-lg border border-border-subtle bg-bg-base p-3">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                    Jarvis respondeu
-                  </p>
-                  <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-sm text-slate-200">
-                    {lastAnswer || error}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
+        <p className="text-center text-[11px] uppercase tracking-[0.22em] text-slate-600">
+          O microfone desliga ao sair desta tela.
+        </p>
+      </div>
+    </div>
+  );
+}
 
-          {musicUrl && (
-            <div className="overflow-hidden rounded-lg border border-border-subtle bg-bg-base">
-              <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-3 py-2">
-                <p className="min-w-0 text-xs font-medium text-slate-300">
-                  Acorda crianca papai chegou
-                </p>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={stopWakeMusic}
-                  >
-                    Parar
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    title="Abrir no YouTube"
-                    onClick={() => window.open(WAKE_MUSIC_WATCH_URL, "_blank")}
-                  >
-                    <ExternalLink size={15} />
-                  </Button>
-                </div>
-              </div>
-              <div className="aspect-video w-full bg-black">
-                <iframe
-                  className="h-full w-full"
-                  src={musicUrl}
-                  title="Acorda crianca papai chegou"
-                  allow="autoplay; encrypted-media; picture-in-picture"
-                  allowFullScreen
-                />
-              </div>
-            </div>
-          )}
-        </CardContent>
-      )}
-    </Card>
+function JarvisOrb({
+  mode,
+  level,
+}: {
+  mode: JarvisVisualMode;
+  level: number;
+}) {
+  const intensity =
+    mode === "idle" ? 0.18 : mode === "thinking" ? 0.62 : 0.35 + level * 0.65;
+  const scale =
+    mode === "idle" ? 1 : mode === "thinking" ? 1.08 : 1 + level * 0.24;
+  const speed =
+    mode === "thinking" ? "3.2s" : mode === "speaking" ? "4.8s" : "7.2s";
+  const particles = Array.from({ length: 56 }, (_, index) => {
+    const ring = index % 7;
+    const angle = (index * 137.5) % 360;
+    const radius = 36 + ring * 8 + intensity * 18;
+    const size = 2 + (index % 4) * 0.7 + intensity * 1.6;
+    const y = Math.sin((index / 56) * Math.PI * 2) * (16 + ring * 2);
+
+    return { angle, radius, size, y };
+  });
+
+  return (
+    <div
+      className="relative grid aspect-square w-[min(68vw,380px)] place-items-center"
+      style={{
+        transform: `scale(${scale})`,
+        transition: "transform 120ms ease-out",
+      }}
+    >
+      <style jsx>{`
+        @keyframes jarvis-breathe {
+          0%,
+          100% {
+            transform: scale(0.98);
+            opacity: 0.72;
+          }
+          50% {
+            transform: scale(1.04);
+            opacity: 1;
+          }
+        }
+
+        @keyframes jarvis-spin {
+          from {
+            transform: rotate(0deg);
+          }
+          to {
+            transform: rotate(360deg);
+          }
+        }
+
+        @keyframes jarvis-particle {
+          0%,
+          100% {
+            opacity: 0.35;
+          }
+          50% {
+            opacity: 1;
+          }
+        }
+      `}</style>
+
+      <div
+        className="absolute inset-0 rounded-full blur-3xl"
+        style={{
+          background: `radial-gradient(circle, rgba(34,211,238,${
+            0.18 + intensity * 0.26
+          }), rgba(168,85,247,${0.08 + intensity * 0.18}) 42%, transparent 72%)`,
+        }}
+      />
+      <div
+        className="absolute inset-[8%] rounded-full border border-cyan-200/20"
+        style={{
+          animation: `jarvis-spin ${speed} linear infinite`,
+          boxShadow: `0 0 ${28 + intensity * 54}px rgba(34,211,238,${
+            0.25 + intensity * 0.45
+          })`,
+        }}
+      />
+      <div
+        className="absolute inset-[18%] rounded-full border border-fuchsia-300/20"
+        style={{
+          animation: `jarvis-spin ${speed} linear infinite reverse`,
+        }}
+      />
+      <div
+        className="absolute h-[58%] w-[58%] rounded-full"
+        style={{
+          animation: "jarvis-breathe 4.8s ease-in-out infinite",
+          background:
+            "radial-gradient(circle at 35% 30%, rgba(255,255,255,0.86), rgba(103,232,249,0.78) 18%, rgba(59,130,246,0.32) 42%, rgba(168,85,247,0.18) 62%, rgba(15,23,42,0.08) 78%)",
+          boxShadow: `inset 0 0 42px rgba(255,255,255,0.18), 0 0 ${
+            34 + intensity * 72
+          }px rgba(34,211,238,${0.35 + intensity * 0.5})`,
+        }}
+      />
+      <div
+        className="absolute inset-[9%]"
+        style={{
+          animation: `jarvis-spin ${speed} linear infinite`,
+        }}
+      >
+        {particles.map((particle, index) => (
+          <span
+            key={index}
+            className="absolute left-1/2 top-1/2 rounded-full bg-cyan-100"
+            style={{
+              width: particle.size,
+              height: particle.size,
+              transform: `rotate(${particle.angle}deg) translate(${particle.radius}px, ${particle.y}px)`,
+              transformOrigin: "0 0",
+              opacity: 0.38 + intensity * 0.58,
+              boxShadow: `0 0 ${8 + intensity * 16}px rgba(103,232,249,0.92)`,
+              animation: `jarvis-particle ${1.6 + (index % 5) * 0.24}s ease-in-out infinite`,
+              animationDelay: `${index * 35}ms`,
+            }}
+          />
+        ))}
+      </div>
+    </div>
   );
 }

@@ -1,9 +1,9 @@
-import type { Role } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { Role } from "@/lib/generated/prisma/client";
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission, ALL_ROLES } from "@/lib/permissions";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { createAuditLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 /** Atualiza papel ou status de um membro da organização. id = membershipId */
 export async function PATCH(
@@ -15,10 +15,21 @@ export async function PATCH(
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "team:manage")) return forbidden();
 
-    const membership = await prisma.organizationMember.findFirst({
-      where: { id: params.id, organizationId: ctx.organization.id },
-      include: { user: true },
-    });
+    const [membership] = await sql`
+      SELECT
+        m.*,
+        jsonb_build_object(
+          'id', u."id",
+          'email', u."email",
+          'name', u."name",
+          'status', u."status"
+        ) AS "user"
+      FROM "OrganizationMember" m
+      JOIN "User" u ON u."id" = m."userId"
+      WHERE m."id" = ${params.id}
+        AND m."organizationId" = ${ctx.organization.id}
+      LIMIT 1
+    `;
     if (!membership) return fail("Membro não encontrado", 404);
 
     // Protege o admin_master de ser rebaixado por quem não é admin_master.
@@ -41,24 +52,32 @@ export async function PATCH(
     }
 
     if (updates.role) {
-      await prisma.organizationMember.update({
-        where: { id: membership.id },
-        data: { role: updates.role },
-      });
+      await sql`
+        UPDATE "OrganizationMember"
+        SET "role" = ${updates.role}::"Role", "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${membership.id}
+      `;
     }
 
     if (typeof body.status === "string") {
       if (membership.userId === ctx.user.id) {
         return fail("Você não pode alterar seu próprio status.", 422);
       }
-      await prisma.user.update({
-        where: { id: membership.userId },
-        data: { status: body.status === "suspended" ? "suspended" : "active" },
-      });
       if (body.status === "suspended") {
-        await prisma.authSession.deleteMany({
-          where: { userId: membership.userId },
-        });
+        await sql`
+          UPDATE "User"
+          SET "status" = 'suspended'::"UserStatus", "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "id" = ${membership.userId}
+        `;
+      } else {
+        await sql`
+          UPDATE "User"
+          SET "status" = 'active'::"UserStatus", "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "id" = ${membership.userId}
+        `;
+      }
+      if (body.status === "suspended") {
+        await sql`DELETE FROM "AuthSession" WHERE "userId" = ${membership.userId}`;
       }
     }
 
@@ -87,10 +106,20 @@ export async function DELETE(
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx.role, "team:manage")) return forbidden();
 
-    const membership = await prisma.organizationMember.findFirst({
-      where: { id: params.id, organizationId: ctx.organization.id },
-      include: { user: true },
-    });
+    const [membership] = await sql`
+      SELECT
+        m.*,
+        jsonb_build_object(
+          'id', u."id",
+          'email', u."email",
+          'name', u."name"
+        ) AS "user"
+      FROM "OrganizationMember" m
+      JOIN "User" u ON u."id" = m."userId"
+      WHERE m."id" = ${params.id}
+        AND m."organizationId" = ${ctx.organization.id}
+      LIMIT 1
+    `;
     if (!membership) return fail("Membro nao encontrado", 404);
 
     if (membership.userId === ctx.user.id) {
@@ -102,30 +131,27 @@ export async function DELETE(
     }
 
     if (membership.role === "admin_master") {
-      const adminMasterCount = await prisma.organizationMember.count({
-        where: {
-          organizationId: ctx.organization.id,
-          role: "admin_master",
-        },
-      });
+      const [adminMasterCountRow] = await sql`
+        SELECT COUNT(*) AS "count"
+        FROM "OrganizationMember"
+        WHERE "organizationId" = ${ctx.organization.id}
+          AND "role" = 'admin_master'
+      `;
 
-      if (adminMasterCount <= 1) {
+      if (Number(adminMasterCountRow?.count ?? 0) <= 1) {
         return fail("A organizacao precisa manter pelo menos um Admin Master.", 422);
       }
     }
 
-    await prisma.$transaction([
-      prisma.organizationMember.delete({ where: { id: membership.id } }),
-      prisma.authSession.deleteMany({ where: { userId: membership.userId } }),
-      prisma.invite.updateMany({
-        where: {
-          organizationId: ctx.organization.id,
-          email: membership.user.email,
-          status: "pending",
-        },
-        data: { status: "revoked" },
-      }),
-    ]);
+    await sql`DELETE FROM "OrganizationMember" WHERE "id" = ${membership.id}`;
+    await sql`DELETE FROM "AuthSession" WHERE "userId" = ${membership.userId}`;
+    await sql`
+      UPDATE "Invite"
+      SET "status" = 'revoked'::"InviteStatus", "updatedAt" = CURRENT_TIMESTAMP
+      WHERE "organizationId" = ${ctx.organization.id}
+        AND "email" = ${membership.user.email}
+        AND "status" = 'pending'::"InviteStatus"
+    `;
 
     await createAuditLog({
       organizationId: ctx.organization.id,

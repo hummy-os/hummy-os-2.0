@@ -1,9 +1,7 @@
 import "dotenv/config";
-import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { DEFAULT_AGENTS } from "../lib/agents/defaults";
-
-const prisma = new PrismaClient();
+import { prisma } from "../lib/prisma";
 
 const ORG_SLUG = "hummy";
 

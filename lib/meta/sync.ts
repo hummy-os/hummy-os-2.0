@@ -1,9 +1,9 @@
-import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { decryptSecret } from "@/lib/crypto";
 import { listCampaigns } from "./campaigns";
 import { getInsights, deriveMetrics } from "./insights";
 import { createSystemLog } from "@/lib/audit";
+import { sql } from "@/lib/db/neon";
 
 const SECRET = () => env.meta.encryptionSecret || env.encryptionKey;
 
@@ -11,9 +11,12 @@ const SECRET = () => env.meta.encryptionSecret || env.encryptionKey;
 export async function getMetaToken(
   organizationId: string,
 ): Promise<string | null> {
-  const conn = await prisma.metaConnection.findUnique({
-    where: { organizationId },
-  });
+  const [conn] = await sql`
+    SELECT *
+    FROM "MetaConnection"
+    WHERE "organizationId" = ${organizationId}
+    LIMIT 1
+  `;
   if (!conn?.encryptedAccessToken) return null;
   try {
     return decryptSecret(conn.encryptedAccessToken, SECRET());
@@ -27,21 +30,31 @@ export async function getMetaToken(
  * Read-only na Meta. Falha de forma controlada se não houver conexão.
  */
 export async function syncMetaCampaigns(organizationId: string) {
-  const connection = await prisma.metaConnection.findUnique({
-    where: { organizationId },
-    include: { adAccounts: { where: { selected: true } } },
-  });
+  const [connection] = await sql`
+    SELECT *
+    FROM "MetaConnection"
+    WHERE "organizationId" = ${organizationId}
+    LIMIT 1
+  `;
   if (!connection) throw new Error("Conta Meta não conectada.");
 
   const token = await getMetaToken(organizationId);
   if (!token) throw new Error("Token Meta indisponível.");
 
+  const selectedAccounts = await sql`
+    SELECT *
+    FROM "MetaAdAccount"
+    WHERE "connectionId" = ${connection.id}
+      AND "selected" = true
+  `;
   const accounts =
-    connection.adAccounts.length > 0
-      ? connection.adAccounts
-      : await prisma.metaAdAccount.findMany({
-          where: { connectionId: connection.id },
-        });
+    selectedAccounts.length > 0
+      ? selectedAccounts
+      : await sql`
+          SELECT *
+          FROM "MetaAdAccount"
+          WHERE "connectionId" = ${connection.id}
+        `;
 
   let synced = 0;
   for (const account of accounts) {
@@ -51,35 +64,27 @@ export async function syncMetaCampaigns(organizationId: string) {
       organizationId,
     );
     for (const c of campaigns) {
-      const cached = await prisma.metaCampaignCache.upsert({
-        where: {
-          adAccountId_campaignId: {
-            adAccountId: account.id,
-            campaignId: c.id,
-          },
-        },
-        update: {
-          name: c.name,
-          status: c.status,
-          objective: c.objective,
-          dailyBudget: c.daily_budget
-            ? (Number(c.daily_budget) / 100).toFixed(2)
-            : null,
-          raw: c as never,
-          syncedAt: new Date(),
-        },
-        create: {
-          adAccountId: account.id,
-          campaignId: c.id,
-          name: c.name,
-          status: c.status,
-          objective: c.objective,
-          dailyBudget: c.daily_budget
-            ? (Number(c.daily_budget) / 100).toFixed(2)
-            : null,
-          raw: c as never,
-        },
-      });
+      const [cached] = await sql`
+        INSERT INTO "MetaCampaignCache" (
+          "id", "adAccountId", "campaignId", "name", "status", "objective",
+          "dailyBudget", "raw", "syncedAt"
+        )
+        VALUES (
+          ${crypto.randomUUID()}, ${account.id}, ${c.id}, ${c.name ?? null},
+          ${c.status ?? null}, ${c.objective ?? null},
+          ${c.daily_budget ? (Number(c.daily_budget) / 100).toFixed(2) : null},
+          ${JSON.stringify(c)}::jsonb, NOW()
+        )
+        ON CONFLICT ("adAccountId", "campaignId")
+        DO UPDATE SET
+          "name" = EXCLUDED."name",
+          "status" = EXCLUDED."status",
+          "objective" = EXCLUDED."objective",
+          "dailyBudget" = EXCLUDED."dailyBudget",
+          "raw" = EXCLUDED."raw",
+          "syncedAt" = NOW()
+        RETURNING *
+      `;
 
       const insight = await getInsights(
         c.id,
@@ -89,38 +94,32 @@ export async function syncMetaCampaigns(organizationId: string) {
       ).catch(() => null);
       if (insight) {
         const m = deriveMetrics(insight);
-        await prisma.metaInsightCache.create({
-          data: {
-            level: "campaign",
-            refId: c.id,
-            campaignId: cached.id,
-            dateStart: insight.date_start
-              ? new Date(insight.date_start)
-              : new Date(),
-            dateStop: insight.date_stop
-              ? new Date(insight.date_stop)
-              : new Date(),
-            spend: m.spend.toFixed(2),
-            impressions: m.impressions,
-            clicks: m.clicks,
-            ctr: m.ctr,
-            cpc: m.cpc.toFixed(4),
-            cpm: m.cpm.toFixed(4),
-            conversions: m.conversions,
-            cpa: m.cpa != null ? m.cpa.toFixed(2) : null,
-            roas: m.roas,
-            raw: insight as never,
-          },
-        });
+        await sql`
+          INSERT INTO "MetaInsightCache" (
+            "id", "level", "refId", "campaignId", "dateStart", "dateStop",
+            "spend", "impressions", "clicks", "ctr", "cpc", "cpm",
+            "conversions", "cpa", "roas", "raw"
+          )
+          VALUES (
+            ${crypto.randomUUID()}, 'campaign', ${c.id}, ${cached.id},
+            ${insight.date_start ? new Date(insight.date_start) : new Date()},
+            ${insight.date_stop ? new Date(insight.date_stop) : new Date()},
+            ${m.spend.toFixed(2)}, ${m.impressions}, ${m.clicks}, ${m.ctr},
+            ${m.cpc.toFixed(4)}, ${m.cpm.toFixed(4)}, ${m.conversions},
+            ${m.cpa != null ? m.cpa.toFixed(2) : null}, ${m.roas},
+            ${JSON.stringify(insight)}::jsonb
+          )
+        `;
       }
       synced++;
     }
   }
 
-  await prisma.metaConnection.update({
-    where: { organizationId },
-    data: { lastSyncedAt: new Date(), lastError: null },
-  });
+  await sql`
+    UPDATE "MetaConnection"
+    SET "lastSyncedAt" = NOW(), "lastError" = NULL, "updatedAt" = NOW()
+    WHERE "organizationId" = ${organizationId}
+  `;
   await createSystemLog({
     organizationId,
     source: "meta",
