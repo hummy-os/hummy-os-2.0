@@ -12,8 +12,8 @@ export default async function ApprovalsPage() {
   const approvals = await getApprovalsForOrg(ctx.organization.id);
 
   const canDecide =
-    hasPermission(ctx.role, "approvals:decide") ||
-    hasPermission(ctx.role, "approvals:decide_traffic");
+    hasPermission(ctx, "approvals:decide") ||
+    hasPermission(ctx, "approvals:decide_traffic");
 
   return (
     <div>

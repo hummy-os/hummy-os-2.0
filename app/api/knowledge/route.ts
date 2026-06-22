@@ -10,7 +10,7 @@ export async function GET() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "knowledge:view")) return forbidden();
+    if (!hasPermission(ctx, "knowledge:view")) return forbidden();
     const docs = await sql`
       SELECT *
       FROM "KnowledgeDocument"
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "knowledge:manage")) return forbidden();
+    if (!hasPermission(ctx, "knowledge:manage")) return forbidden();
 
     const body = await req.json();
     if (!body.title) return fail("Título obrigatório", 422);

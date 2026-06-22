@@ -5,7 +5,7 @@ import { hasPermission } from "@/lib/permissions";
 import { sql } from "@/lib/db/neon";
 
 export function hasGlobalAgentManage(ctx: AuthContext) {
-  return hasPermission(ctx.role, "agents:manage");
+  return hasPermission(ctx, "agents:manage");
 }
 
 export async function canUseAgent(ctx: AuthContext, agentId: string) {

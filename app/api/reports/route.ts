@@ -25,7 +25,7 @@ export async function GET() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "reports:view")) return forbidden();
+    if (!hasPermission(ctx, "reports:view")) return forbidden();
     const reports = await sql`
       SELECT *
       FROM "Report"
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "reports:create")) return forbidden();
+    if (!hasPermission(ctx, "reports:create")) return forbidden();
 
     const body = await req.json().catch(() => ({}));
     const type: ReportType = VALID_TYPES.includes(body.type)

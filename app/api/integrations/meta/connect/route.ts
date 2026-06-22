@@ -8,7 +8,7 @@ import { generateToken } from "@/lib/crypto";
 export async function GET() {
   const ctx = await getCurrentUser();
   if (!ctx) return NextResponse.redirect(`${env.appUrl}/login`);
-  if (!hasPermission(ctx.role, "integrations:manage")) {
+  if (!hasPermission(ctx, "integrations:manage")) {
     return NextResponse.redirect(`${env.appUrl}/403`);
   }
   if (!env.meta.configured) {

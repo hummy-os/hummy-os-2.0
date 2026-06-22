@@ -13,7 +13,7 @@ export default async function AppLayout({
   const ctx = await requireAuth();
 
   const items = NAV_ITEMS.filter(
-    (item) => !item.permission || hasPermission(ctx.role, item.permission),
+    (item) => !item.permission || hasPermission(ctx, item.permission),
   );
 
   return (

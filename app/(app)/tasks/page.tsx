@@ -14,7 +14,7 @@ export default async function TasksPage() {
     getOrgMembersForSelect(ctx.organization.id),
   ]);
 
-  const canManage = hasPermission(ctx.role, "tasks:manage");
+  const canManage = hasPermission(ctx, "tasks:manage");
 
   return (
     <div>

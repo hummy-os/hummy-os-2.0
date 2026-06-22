@@ -51,7 +51,7 @@ export async function GET() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "chat:use")) return forbidden();
+    if (!hasPermission(ctx, "jarvis:use")) return forbidden();
 
     const conversation = await safeLoadLatestVoiceConversation(
       ctx.organization.id,
@@ -74,7 +74,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "chat:use")) return forbidden();
+    if (!hasPermission(ctx, "jarvis:use")) return forbidden();
 
     const body = agentChatSchema.parse(await req.json());
     const agent = body.agentId

@@ -25,7 +25,7 @@ export async function POST(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "chat:use")) return forbidden();
+    if (!hasPermission(ctx, "chat:use")) return forbidden();
 
     const { content } = sendMessageSchema.parse(await req.json());
 

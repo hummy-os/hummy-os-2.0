@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Jarvis · Hummy OS" };
 
 export default async function JarvisPage() {
-  const ctx = await requirePermission("chat:use");
+  const ctx = await requirePermission("jarvis:use");
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-[#030712]">

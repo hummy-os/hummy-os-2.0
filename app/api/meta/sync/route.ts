@@ -7,7 +7,7 @@ export async function POST() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "meta:sync")) return forbidden();
+    if (!hasPermission(ctx, "meta:sync")) return forbidden();
 
     try {
       const result = await syncMetaCampaigns(ctx.organization.id);

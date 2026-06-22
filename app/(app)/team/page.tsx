@@ -12,7 +12,7 @@ export default async function TeamPage() {
 
   const { members, invites } = await getTeamPageData(ctx.organization.id);
 
-  const canManage = hasPermission(ctx.role, "team:manage");
+  const canManage = hasPermission(ctx, "team:manage");
 
   return (
     <div>

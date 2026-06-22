@@ -31,7 +31,7 @@ export default async function AgentDetailPage({
   ]);
 
   const canManage =
-    hasPermission(ctx.role, "agents:manage") ||
+    hasPermission(ctx, "agents:manage") ||
     (await canManageAgent(ctx, params.id));
 
   return (

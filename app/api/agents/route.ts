@@ -1,7 +1,8 @@
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { agentSchema } from "@/lib/validations";
-import { ok, unauthorized, forbidden, handleError } from "@/lib/http";
+import { isModelAllowed, modelLabel } from "@/lib/ai/models";
+import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { slugify } from "@/lib/utils";
 import { createAuditLog } from "@/lib/audit";
 import { listAccessibleAgents } from "@/lib/agents/access";
@@ -13,7 +14,7 @@ export async function GET() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "agents:view")) return forbidden();
+    if (!hasPermission(ctx, "agents:view")) return forbidden();
 
     const agents = await listAccessibleAgents(ctx);
     return ok(agents);
@@ -26,9 +27,18 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "agents:manage")) return forbidden();
+    if (!hasPermission(ctx, "agents:manage")) return forbidden();
 
     const data = agentSchema.parse(await req.json());
+
+    // Cargo só pode criar agentes com modelos liberados na sua policy.
+    if (!isModelAllowed(data.modelName, ctx.allowedModels)) {
+      return fail(
+        `O modelo ${modelLabel(data.modelName)} não está liberado para o seu cargo.`,
+        403,
+      );
+    }
+
     const slug = slugify(data.name) || `agente-${Date.now()}`;
 
     const [agent] = await sql`

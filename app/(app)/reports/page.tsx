@@ -19,7 +19,7 @@ export default async function ReportsPage() {
         description="Relatórios gerados pela IA Analista a partir dos dados da operação."
       />
       <ReportsClient
-        canCreate={hasPermission(ctx.role, "reports:create")}
+        canCreate={hasPermission(ctx, "reports:create")}
         initial={reports.map((r) => ({
           id: r.id,
           type: r.type,

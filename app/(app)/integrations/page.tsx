@@ -24,7 +24,7 @@ export default async function IntegrationsPage() {
     return [];
   });
 
-  const canManage = hasPermission(ctx.role, "integrations:manage");
+  const canManage = hasPermission(ctx, "integrations:manage");
 
   return (
     <div>

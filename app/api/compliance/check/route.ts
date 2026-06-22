@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "compliance:view")) return forbidden();
+    if (!hasPermission(ctx, "compliance:view")) return forbidden();
 
     const body = await req.json();
     const text = typeof body.text === "string" ? body.text : "";

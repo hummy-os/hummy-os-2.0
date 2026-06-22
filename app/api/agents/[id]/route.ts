@@ -1,6 +1,7 @@
 import { getCurrentUser } from "@/lib/auth/context";
 import { hasPermission } from "@/lib/permissions";
 import { agentSchema } from "@/lib/validations";
+import { isModelAllowed, modelLabel } from "@/lib/ai/models";
 import { ok, fail, unauthorized, forbidden, handleError } from "@/lib/http";
 import { createAuditLog } from "@/lib/audit";
 import { canManageAgent } from "@/lib/agents/access";
@@ -15,7 +16,7 @@ export async function GET(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "agents:view")) return forbidden();
+    if (!hasPermission(ctx, "agents:view")) return forbidden();
     const [agent] = await sql`
       SELECT
         a.*,
@@ -64,6 +65,19 @@ export async function PATCH(
     if (!existing) return fail("Agente não encontrado", 404);
 
     const data = agentSchema.partial().parse(await req.json());
+
+    // Se o modelo está sendo alterado, valida contra a policy do cargo.
+    if (
+      data.modelName &&
+      data.modelName !== existing.modelName &&
+      !isModelAllowed(data.modelName, ctx.allowedModels)
+    ) {
+      return fail(
+        `O modelo ${modelLabel(data.modelName)} não está liberado para o seu cargo.`,
+        403,
+      );
+    }
+
     const [agent] = await sql`
       UPDATE "Agent"
       SET

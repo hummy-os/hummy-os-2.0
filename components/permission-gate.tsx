@@ -17,7 +17,7 @@ export async function PermissionGate({
   fallback?: ReactNode;
 }) {
   const ctx = await getCurrentUser();
-  if (ctx && hasPermission(ctx.role, permission)) {
+  if (ctx && hasPermission(ctx, permission)) {
     return <>{children}</>;
   }
   return <>{fallback}</>;

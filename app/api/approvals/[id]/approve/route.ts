@@ -28,8 +28,8 @@ export async function POST(
 
     const isTraffic = TRAFFIC_ACTIONS.includes(approval.actionType);
     const allowed =
-      hasPermission(ctx.role, "approvals:decide") ||
-      (isTraffic && hasPermission(ctx.role, "approvals:decide_traffic"));
+      hasPermission(ctx, "approvals:decide") ||
+      (isTraffic && hasPermission(ctx, "approvals:decide_traffic"));
     if (!allowed) return forbidden("Você não pode aprovar esta ação.");
 
     const { reason } = decideApprovalSchema.parse(

@@ -54,7 +54,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "chat:use")) return forbidden();
+    if (!hasPermission(ctx, "chat:use")) return forbidden();
 
     const { agentId, title } = createConversationSchema.parse(
       await req.json(),

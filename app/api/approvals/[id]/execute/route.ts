@@ -11,7 +11,7 @@ export async function POST(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "approvals:decide")) return forbidden();
+    if (!hasPermission(ctx, "approvals:decide")) return forbidden();
 
     const [approval] = await sql`
       SELECT "id"

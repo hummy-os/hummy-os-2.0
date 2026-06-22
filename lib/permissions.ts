@@ -15,6 +15,8 @@ export const PERMISSIONS = [
   "agents:manage",
   // chat
   "chat:use",
+  // jarvis (assistente principal)
+  "jarvis:use",
   // meta ads / tráfego
   "meta:view",
   "meta:sync",
@@ -71,6 +73,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[] | "*"> = {
     "agents:view",
     "agents:manage",
     "chat:use",
+    "jarvis:use",
     "meta:view",
     "meta:sync",
     "recommendations:view",
@@ -167,17 +170,39 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[] | "*"> = {
   ],
 };
 
-export function hasPermission(role: Role, permission: Permission): boolean {
+/**
+ * Aceita um Role (mapa estático) ou um contexto com permissões já resolvidas
+ * pela RoleAccessPolicy (`{ role, permissions }`). Quando o contexto traz o
+ * conjunto resolvido, ele tem prioridade; admin_master sempre passa.
+ */
+export type PermissionSubject =
+  | Role
+  | { role: Role; permissions?: ReadonlySet<Permission> | null };
+
+function resolveSubject(subject: PermissionSubject): {
+  role: Role;
+  permissions?: ReadonlySet<Permission> | null;
+} {
+  return typeof subject === "string" ? { role: subject } : subject;
+}
+
+export function hasPermission(
+  subject: PermissionSubject,
+  permission: Permission,
+): boolean {
+  const { role, permissions } = resolveSubject(subject);
+  if (role === "admin_master") return true;
+  if (permissions) return permissions.has(permission);
   const perms = ROLE_PERMISSIONS[role];
   if (perms === "*") return true;
   return perms.includes(permission);
 }
 
 export function hasAnyPermission(
-  role: Role,
+  subject: PermissionSubject,
   permissions: Permission[],
 ): boolean {
-  return permissions.some((p) => hasPermission(role, p));
+  return permissions.some((p) => hasPermission(subject, p));
 }
 
 export function permissionsForRole(role: Role): Permission[] {

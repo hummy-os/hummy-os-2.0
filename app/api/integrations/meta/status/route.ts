@@ -10,7 +10,7 @@ export async function GET() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "meta:view")) return forbidden();
+    if (!hasPermission(ctx, "meta:view")) return forbidden();
 
     const [connection] = await sql`
       SELECT *

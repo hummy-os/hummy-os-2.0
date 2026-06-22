@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "logs:view")) return forbidden();
+    if (!hasPermission(ctx, "logs:view")) return forbidden();
 
     const url = new URL(req.url);
     const type = url.searchParams.get("type") ?? "audit"; // audit | system | integration

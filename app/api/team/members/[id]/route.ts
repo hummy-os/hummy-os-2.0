@@ -13,7 +13,7 @@ export async function PATCH(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "team:manage")) return forbidden();
+    if (!hasPermission(ctx, "team:manage")) return forbidden();
 
     const [membership] = await sql`
       SELECT
@@ -104,7 +104,7 @@ export async function DELETE(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "team:manage")) return forbidden();
+    if (!hasPermission(ctx, "team:manage")) return forbidden();
 
     const [membership] = await sql`
       SELECT

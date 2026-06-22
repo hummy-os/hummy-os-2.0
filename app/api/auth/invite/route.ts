@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "team:manage")) return forbidden();
+    if (!hasPermission(ctx, "team:manage")) return forbidden();
 
     const { email, role } = inviteSchema.parse(await req.json());
     if (role === "admin_master" && ctx.role !== "admin_master") {

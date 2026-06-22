@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "tasks:view")) return forbidden();
+    if (!hasPermission(ctx, "tasks:view")) return forbidden();
 
     const url = new URL(req.url);
     const status = url.searchParams.get("status") || null;
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "tasks:manage")) return forbidden();
+    if (!hasPermission(ctx, "tasks:manage")) return forbidden();
 
     const data = createTaskSchema.parse(await req.json());
     const [task] = await sql`

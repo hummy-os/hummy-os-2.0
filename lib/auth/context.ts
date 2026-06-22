@@ -6,12 +6,19 @@ import {
   hasAnyPermission,
   type Permission,
 } from "@/lib/permissions";
+import { resolveRoleAccess } from "@/lib/access/policy";
 
 export type AuthContext = {
   user: User;
   organization: Organization;
   role: Role;
   membershipId: string;
+  /** Permissões efetivas (RoleAccessPolicy ou padrões estáticos). */
+  permissions: Set<Permission>;
+  /** Modelos de IA permitidos para o cargo (curinga já expandido). */
+  allowedModels: string[];
+  /** Acesso ao Jarvis liberado para o cargo. */
+  canUseJarvis: boolean;
 };
 
 /**
@@ -30,11 +37,16 @@ export async function getCurrentUser(): Promise<AuthContext | null> {
   const active = memberships?.[0];
   if (!active) return null;
 
+  const access = await resolveRoleAccess(active.organization.id, active.role);
+
   return {
     user,
     organization: active.organization,
     role: active.role,
     membershipId: active.id,
+    permissions: access.permissions,
+    allowedModels: access.allowedModels,
+    canUseJarvis: access.canUseJarvis,
   };
 }
 
@@ -64,7 +76,7 @@ export async function requirePermission(
   permission: Permission,
 ): Promise<AuthContext> {
   const ctx = await requireAuth();
-  if (!hasPermission(ctx.role, permission)) {
+  if (!hasPermission(ctx, permission)) {
     redirect("/403");
   }
   return ctx;
@@ -73,7 +85,7 @@ export async function requirePermission(
 /** Versão "soft" para checagens condicionais dentro de páginas. */
 export async function can(permission: Permission): Promise<boolean> {
   const ctx = await getCurrentUser();
-  return ctx ? hasPermission(ctx.role, permission) : false;
+  return ctx ? hasPermission(ctx, permission) : false;
 }
 
 export { hasPermission, hasAnyPermission };

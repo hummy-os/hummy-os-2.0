@@ -15,7 +15,7 @@ export async function POST(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "recommendations:view")) return forbidden();
+    if (!hasPermission(ctx, "recommendations:view")) return forbidden();
 
     const [rec] = await sql`
       SELECT *

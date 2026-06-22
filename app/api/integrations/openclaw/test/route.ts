@@ -10,7 +10,7 @@ export async function POST() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "integrations:manage")) return forbidden();
+    if (!hasPermission(ctx, "integrations:manage")) return forbidden();
     await ensureOpenClawSchema();
 
     const [defaultConnection] = await sql`

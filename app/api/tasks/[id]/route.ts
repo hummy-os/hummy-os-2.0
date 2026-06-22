@@ -12,7 +12,7 @@ export async function PATCH(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "tasks:manage")) return forbidden();
+    if (!hasPermission(ctx, "tasks:manage")) return forbidden();
 
     const [existing] = await sql`
       SELECT "id"
@@ -60,7 +60,7 @@ export async function DELETE(
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "tasks:manage")) return forbidden();
+    if (!hasPermission(ctx, "tasks:manage")) return forbidden();
 
     const [existing] = await sql`
       SELECT "id"

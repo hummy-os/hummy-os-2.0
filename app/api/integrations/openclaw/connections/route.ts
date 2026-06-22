@@ -15,7 +15,7 @@ export async function GET() {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "integrations:view")) return forbidden();
+    if (!hasPermission(ctx, "integrations:view")) return forbidden();
     await ensureOpenClawSchema();
 
     return ok(await listOpenClawConnections(ctx.organization.id));
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
   try {
     const ctx = await getCurrentUser();
     if (!ctx) return unauthorized();
-    if (!hasPermission(ctx.role, "integrations:manage")) return forbidden();
+    if (!hasPermission(ctx, "integrations:manage")) return forbidden();
     await ensureOpenClawSchema();
 
     const data = openClawConnectionSchema.parse(await req.json());
