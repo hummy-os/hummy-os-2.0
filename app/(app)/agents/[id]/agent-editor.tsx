@@ -41,7 +41,29 @@ export function AgentEditor({
 }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  async function remove() {
+    if (
+      !confirm(
+        `Apagar o agente "${agent.name}"? Esta ação não pode ser desfeita.`,
+      )
+    ) {
+      return;
+    }
+    setDeleting(true);
+    setMsg(null);
+    const res = await fetch(`/api/agents/${agent.id}`, { method: "DELETE" });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.ok !== false) {
+      router.push("/agents");
+      router.refresh();
+      return;
+    }
+    setMsg(json.error ?? "Falha ao apagar o agente.");
+    setDeleting(false);
+  }
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -290,9 +312,20 @@ export function AgentEditor({
             <p className="text-xs text-slate-400">{msg}</p>
           )}
           {canManage && (
-            <Button type="submit" loading={saving} className="w-full">
-              Salvar alterações
-            </Button>
+            <div className="space-y-2">
+              <Button type="submit" loading={saving} className="w-full">
+                Salvar alterações
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={deleting}
+                onClick={remove}
+                className="w-full"
+              >
+                Apagar agente
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>

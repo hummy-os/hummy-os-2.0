@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { Bot } from "lucide-react";
+import { Bot, Plus } from "lucide-react";
 import { requirePermission } from "@/lib/auth/context";
+import { hasPermission } from "@/lib/permissions";
 import { getAgentsForOrg } from "@/lib/db/app";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,11 +15,44 @@ export const metadata = { title: "Agentes IA · Hummy OS" };
 export default async function AgentsPage() {
   const ctx = await requirePermission("agents:view");
   const agents = await getAgentsForOrg(ctx.organization.id);
+  const canManage = hasPermission(ctx, "agents:manage");
 
   return ( <div>
-      <PageHeader title="Agentes IA" description="Gerencie os agentes de IA da sua equipe." />
+      <PageHeader
+        title="Agentes IA"
+        description="Gerencie os agentes de IA da sua equipe."
+        actions={
+          canManage ? (
+            <Link
+              href="/agents/new"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-black transition hover:bg-brand-400"
+            >
+              <Plus size={16} />
+              Novo agente
+            </Link>
+          ) : undefined
+        }
+      />
       {agents.length === 0 ? (
-        <EmptyState title="Nenhum agente criado" description="Crie seu primeiro agente de IA para começar." />
+        <EmptyState
+          title="Nenhum agente criado"
+          description={
+            canManage
+              ? "Crie seu primeiro agente de IA para começar."
+              : "Nenhum agente disponível para o seu acesso."
+          }
+          action={
+            canManage ? (
+              <Link
+                href="/agents/new"
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-4 text-sm font-medium text-black transition hover:bg-brand-400"
+              >
+                <Plus size={16} />
+                Novo agente
+              </Link>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {agents.map((agent) => (
